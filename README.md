@@ -56,9 +56,10 @@ Python 版で良い判定ができたら、同じ変更を `concentration.js` �
 
 | 変えたいこと | ファイル | どこを |
 |---|---|---|
+| 計測しながら数字を試す | Python 版の画面右「数字を調整」タブ | 変えるとすぐ反映。「ファイルに保存」で `concentration.py` に書き戻す |
 | 集中と判定する基準点（いまは 60 点） | `python/jrep_monitor/concentration.py`<br>`jrep_flutter/web/monitor/concentration.js` | `FOCUS_THRESHOLD` |
 | 頭の向き・視線・眠気などをどれだけ重く見るか | 同上 | 冒頭の `○○_LIMIT`（小さいほど厳しい）と `○○_WEIGHT`（大きいほど重視） |
-| 減点の計算そのもの・新しいルール | 同上 | `compute_concentration_score` / `judge_focused`（JS は `computeConcentrationScore` / `judgeFocused`） |
+| 減点の計算そのもの・新しいルール（Python 版は保存するとすぐ反映） | 同上 | `compute_concentration_score` / `judge_focused`（JS は `computeConcentrationScore` / `judgeFocused`） |
 | 判定に使う生データを増やす | `python/jrep_monitor/features.py` で計算 → `concentration.py` の `FocusFeatures` に追加 → `app.py` で値を渡す | 詳しくは [python/README.md](python/README.md) |
 | 瞬きを数える時間幅・眠気や離席の判定秒数・通知のタイミング | Python: `python/jrep_monitor/config.py`<br>Web: `jrep_flutter/web/monitor/monitor.js` の冒頭 | `BLINK_WINDOW_SEC`、`ABSENCE_THRESHOLD_SEC`、`NOT_FOCUSED_NOTIFY_DELAY_SEC` など |
 

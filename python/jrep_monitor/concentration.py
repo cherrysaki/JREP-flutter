@@ -12,7 +12,13 @@ FocusFeatures にまとめて、このファイルの 2 つの関数に渡しま
 リアルタイムで表示されます。その値を見ながら、下の「調整できる数字」を
 変えたり、関数の中身を書き換えたりして、判定がどう変わるか試してください。
 
-ファイルを保存したら、アプリを再起動すると反映されます。
+ファイルを保存すると、計測中のアプリにすぐ反映されます（再起動は不要）。
+画面右の「数字を調整」タブでは、下の「調整できる数字」をその場で変えられます。
+
+ワークショップ資料の「Score = w₁x₁ + w₂x₂ + …」との対応:
+  x（正規化した特徴量） = ramp(ズレ, ○○_LIMIT)   … 0〜1 に揃えた値
+  w（重み）            = ○○_WEIGHT
+  スコア               = 100 − Σ w·x （ズレが大きいほど引かれる）
 カメラなしで試すときは:  python tools/try_concentration.py
 記録した生データに当て直すときは:  python tools/rescore_csv.py logs/<ファイル名>.csv
 """
@@ -54,7 +60,10 @@ class FocusFeatures:
     seated_percentage: float = 100.0  # 計測開始からの着席率（%）
     elapsed_sec: float = 0.0          # 計測開始からの経過時間（秒）
 
-    def to_dict(self) -> Dict[str, float]:
+    # --- 心拍（顔の色の変化から推定。出るまで数十秒かかり、その間は None） ---
+    heart_rate: Optional[float] = None
+
+    def to_dict(self) -> Dict[str, Optional[float]]:
         return asdict(self)
 
 
@@ -91,7 +100,7 @@ DROWSY_LIMIT, DROWSY_WEIGHT = 0.35, 22
 
 # 目の開き（EAR がこれ未満なら減点）
 EAR_VERY_LOW, EAR_VERY_LOW_PENALTY = 0.17, 14
-EAR_LOW, EAR_LOW_PENALTY = 0.20, 7
+EAR_LOW, EAR_LOW_PENALTY = 0.2, 7
 
 # 瞬き（回/分）: 少なすぎ・多すぎで減点
 BLINK_TOO_FEW, BLINK_TOO_FEW_PENALTY = 4, 5

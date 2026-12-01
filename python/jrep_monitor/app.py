@@ -7,6 +7,9 @@
 """
 
 import csv
+import importlib
+import re
+import traceback
 import math
 import os
 import sys
@@ -20,7 +23,8 @@ from scipy import signal
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QPushButton, QLabel, QMessageBox, QFrame,
-    QSpinBox, QGroupBox, QLineEdit, QSizePolicy
+    QSpinBox, QDoubleSpinBox, QGroupBox, QLineEdit, QSizePolicy,
+    QTabWidget, QScrollArea,
 )
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QImage, QPixmap
@@ -30,7 +34,6 @@ from matplotlib.figure import Figure
 
 from . import concentration, config
 from .blink import BlinkStateMachine, compute_eye_metrics
-from .concentration import FocusFeatures, compute_concentration_score, judge_focused
 from .config import (
     BLINK_WINDOW_SEC, BLINK_FALSE_THRESHOLD, DROWSY_WINDOW_SEC, EAR_DROWSY_THRESHOLD,
     ABSENCE_THRESHOLD_SEC, NOT_FOCUSED_NOTIFY_DELAY_SEC, NOT_FOCUSED_NOTIFY_COOLDOWN_SEC,
@@ -73,6 +76,7 @@ RAW_FIELDS = [
     ("face_y", "顔の位置 face_y", "{:+.2f}"),
     ("face_area_ratio", "顔の大きさ face_area_ratio", "{:.3f}"),
     ("seated_percentage", "着席率 seated_percentage (%)", "{:.0f}"),
+    ("heart_rate", "心拍数 heart_rate (bpm, 顔色から推定)", "{:.0f}"),
 ]
 
 
@@ -147,6 +151,12 @@ class IntegratedMonitorWindow(QWidget):
         self.analysis_timer.timeout.connect(self._run_vpg_analysis)
         self.gas_timer=QTimer(); self.gas_timer.setInterval(SEND_INTERVAL*1000)
         self.gas_timer.timeout.connect(self._send_gas)
+
+        # concentration.py が保存されたら自動で読み込み直す（再起動不要）
+        self._conc_mtime = self._conc_file_mtime()
+        self.reload_timer = QTimer(); self.reload_timer.setInterval(1000)
+        self.reload_timer.timeout.connect(self._check_concentration_reload)
+        self.reload_timer.start()
 
     def _apply_stylesheet(self):
         self.setStyleSheet("""
@@ -257,7 +267,10 @@ class IntegratedMonitorWindow(QWidget):
         right.addWidget(monitor_card, stretch=1)
 
         mid.addLayout(right, stretch=5)
-        mid.addWidget(self._build_raw_panel(), stretch=4)
+        tabs = QTabWidget()
+        tabs.addTab(self._build_raw_panel(), "生データ")
+        tabs.addTab(self._build_tune_panel(), "数字を調整")
+        mid.addWidget(tabs, stretch=4)
         root.addLayout(mid)
 
     # ----------------------------------------------------------
@@ -293,6 +306,136 @@ class IntegratedMonitorWindow(QWidget):
         vl.addStretch()
         return card
 
+    # ----------------------------------------------------------
+    # 「数字を調整」タブ: concentration.py の冒頭の数字をその場で変える
+    # ----------------------------------------------------------
+    def _build_tune_panel(self):
+        w = QWidget()
+        vl = QVBoxLayout(w); vl.setContentsMargins(8, 8, 8, 8); vl.setSpacing(4)
+        vl.addWidget(QLabel(
+            "concentration.py の冒頭の数字です。変えるとすぐ判定に反映されます。\n"
+            "WEIGHT = 重み w（大きいほど重視）、LIMIT = 正規化の幅（小さいほど厳しい）",
+            styleSheet="font-size:11px;color:#555;"))
+        self.label_conc_status = QLabel("", styleSheet="font-size:11px;")
+        self.label_conc_status.setWordWrap(True)
+        vl.addWidget(self.label_conc_status)
+        btns = QHBoxLayout()
+        self.btn_save_params = QPushButton("ファイルに保存")
+        self.btn_save_params.clicked.connect(self._save_params_to_file)
+        btn_revert = QPushButton("ファイルの値に戻す")
+        btn_revert.clicked.connect(lambda: self._reload_concentration(force=True))
+        btns.addWidget(self.btn_save_params); btns.addWidget(btn_revert)
+        vl.addLayout(btns)
+        scroll = QScrollArea(); scroll.setWidgetResizable(True)
+        self.tune_body = QWidget()
+        self.tune_grid = QGridLayout(self.tune_body)
+        self.tune_grid.setVerticalSpacing(2)
+        scroll.setWidget(self.tune_body)
+        vl.addWidget(scroll, stretch=1)
+        self._rebuild_tune_rows()
+        self._set_conc_status("concentration.py を読み込みました", ok=True)
+        return w
+
+    @staticmethod
+    def _tunable_params():
+        return [(k, v) for k, v in vars(concentration).items()
+                if k.isupper() and isinstance(v, (int, float)) and not isinstance(v, bool)]
+
+    def _rebuild_tune_rows(self):
+        while self.tune_grid.count():
+            item = self.tune_grid.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        self.tune_spins = {}
+        for row, (name, value) in enumerate(self._tunable_params()):
+            self.tune_grid.addWidget(QLabel(name, styleSheet="font-size:11px;font-family:Menlo,monospace;"), row, 0)
+            if isinstance(value, int):
+                spin = QSpinBox(); spin.setRange(-1000, 1000)
+            else:
+                spin = QDoubleSpinBox(); spin.setDecimals(3); spin.setRange(-1000.0, 1000.0)
+                spin.setSingleStep(max(abs(value) / 10.0, 0.01))
+            spin.setValue(value)
+            spin.valueChanged.connect(lambda v, n=name, t=type(value): self._on_param_changed(n, t(v)))
+            self.tune_grid.addWidget(spin, row, 1)
+            self.tune_spins[name] = spin
+        self.tune_grid.setRowStretch(len(self.tune_spins), 1)
+
+    def _on_param_changed(self, name, value):
+        setattr(concentration, name, value)
+        self._set_conc_status(f"{name} = {value}（未保存。保存しないとアプリを閉じると元に戻ります）", ok=None)
+
+    def _set_conc_status(self, text, ok):
+        color = {True: "#1B5E20", False: "#B71C1C", None: "#E65100"}[ok]
+        self.label_conc_status.setText(f"{time.strftime('%H:%M:%S')}  {text}")
+        self.label_conc_status.setStyleSheet(f"font-size:11px;color:{color};")
+
+    @staticmethod
+    def _conc_file_mtime():
+        try:
+            return os.path.getmtime(concentration.__file__)
+        except OSError:
+            return None
+
+    def _check_concentration_reload(self):
+        mtime = self._conc_file_mtime()
+        if mtime is not None and mtime != self._conc_mtime:
+            self._reload_concentration()
+
+    def _reload_concentration(self, force=False):
+        self._conc_mtime = self._conc_file_mtime()
+        try:
+            importlib.reload(concentration)
+        except Exception as e:
+            # 書きかけ・書き間違いでもアプリは止めない（読み込めた所までの判定で動き続ける）
+            line = ""
+            tb = traceback.extract_tb(e.__traceback__)
+            if isinstance(e, SyntaxError) and e.lineno:
+                line = f" {e.lineno}行目"
+            elif tb:
+                line = f" {tb[-1].lineno}行目"
+            self._set_conc_status(f"concentration.py にエラーがあります{line}: {e}", ok=False)
+            print(f"[concentration.py] 読み込みエラー: {e!r}")
+            return
+        self._rebuild_tune_rows()
+        self._set_conc_status("concentration.py の変更を読み込みました" if not force
+                              else "ファイルの値に戻しました", ok=True)
+        print("[concentration.py] 読み込み直しました")
+
+    # 「A = 1」「A, B = 1.0, 2」の形の行の数字だけを書き換える
+    _ASSIGN_RE = re.compile(
+        r"^(?P<names>[A-Z_][A-Z0-9_]*(?:\s*,\s*[A-Z_][A-Z0-9_]*)*)\s*=\s*"
+        r"(?P<values>[^#\n]*?)(?P<comment>\s*#.*)?$")
+
+    @staticmethod
+    def _fmt_number(v):
+        if isinstance(v, int):
+            return str(v)
+        return repr(round(v, 4)) if not float(v).is_integer() else f"{v:.1f}"
+
+    def _save_params_to_file(self):
+        path = concentration.__file__
+        current = dict(self._tunable_params())
+        try:
+            lines = open(path, encoding="utf-8").read().split("\n")
+            changed = 0
+            for i, line in enumerate(lines):
+                m = self._ASSIGN_RE.match(line)
+                if not m:
+                    continue
+                names = [n.strip() for n in m.group("names").split(",")]
+                if not all(n in current for n in names):
+                    continue
+                values = ", ".join(self._fmt_number(current[n]) for n in names)
+                new = f"{m.group('names')} = {values}{m.group('comment') or ''}"
+                if new != line:
+                    lines[i] = new; changed += 1
+            open(path, "w", encoding="utf-8").write("\n".join(lines))
+        except Exception as e:
+            self._set_conc_status(f"保存できませんでした: {e}", ok=False)
+            return
+        self._set_conc_status(f"concentration.py に保存しました（{changed}行を変更）", ok=True)
+        self._conc_mtime = self._conc_file_mtime()
+
     def _update_raw_panel(self):
         f = self.latest_features
         for key, _, fmt in RAW_FIELDS:
@@ -306,7 +449,7 @@ class IntegratedMonitorWindow(QWidget):
         lines = [f"{name:<6} -{pt:5.1f}" for name, pt in self.latest_penalties.items()]
         self.label_penalties.setText("\n".join(lines))
         total = sum(self.latest_penalties.values())
-        focused = judge_focused(self.latest_concentration_score, f)
+        focused = concentration.judge_focused(self.latest_concentration_score, f)
         self.label_score_formula.setText(
             f"100 - {total:.1f} = {self.latest_concentration_score} 点"
             f"  → {'集中' if focused else '非集中'}（基準 {concentration.FOCUS_THRESHOLD} 点）")
@@ -323,7 +466,7 @@ class IntegratedMonitorWindow(QWidget):
         path = os.path.join(config.LOG_DIR,
             f"features_{safe_id}_{time.strftime('%Y%m%d_%H%M%S')}.csv")
         self.log_file = open(path, "w", newline="", encoding="utf-8-sig")
-        fields = ["timestamp"] + list(FocusFeatures().to_dict().keys()) + ["score", "is_focused"]
+        fields = ["timestamp"] + list(concentration.FocusFeatures().to_dict().keys()) + ["score", "is_focused"]
         self.log_writer = csv.DictWriter(self.log_file, fieldnames=fields)
         self.log_writer.writeheader()
         self.last_log_time = 0.0
@@ -337,7 +480,8 @@ class IntegratedMonitorWindow(QWidget):
             return
         self.last_log_time = now
         row = {"timestamp": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))}
-        row.update({k: round(v, 5) for k, v in self.latest_features.to_dict().items()})
+        row.update({k: ("" if v is None else round(v, 5))
+                    for k, v in self.latest_features.to_dict().items()})
         row["score"] = self.latest_concentration_score
         row["is_focused"] = int(bool(is_focused))
         self.log_writer.writerow(row)
@@ -834,7 +978,7 @@ class IntegratedMonitorWindow(QWidget):
                 if self.gaze_x_hist and self.score_ear_hist:
                     def _std(hist):
                         return float(np.std(hist)) if len(hist) >= 2 else 0.0
-                    self.latest_features = FocusFeatures(
+                    self.latest_features = concentration.FocusFeatures(
                         yaw=float(np.mean(self.yaw_hist)),
                         pitch=float(np.mean(self.pitch_hist)),
                         roll=float(np.mean(self.roll_hist)),
@@ -852,12 +996,13 @@ class IntegratedMonitorWindow(QWidget):
                         face_area_ratio=float(self.face_area_ratio or 0.0),
                         seated_percentage=float(self.seated_percentage),
                         elapsed_sec=float(session_elapsed),
+                        heart_rate=float(self.latest_hr) if self.latest_hr else None,
                     )
                     try:
-                        score, penalties = compute_concentration_score(self.latest_features)
+                        score, penalties = concentration.compute_concentration_score(self.latest_features)
                         self.latest_concentration_score = int(max(0, min(100, round(score))))
                         self.latest_penalties = dict(penalties or {})
-                        is_focused = bool(judge_focused(self.latest_concentration_score, self.latest_features))
+                        is_focused = bool(concentration.judge_focused(self.latest_concentration_score, self.latest_features))
                     except Exception as e:
                         # 編集中の concentration.py にエラーがあってもアプリは止めない
                         log_rate_limited("concentration.py", e, full_traceback=True)
@@ -1016,7 +1161,7 @@ class IntegratedMonitorWindow(QWidget):
         rate=compute_blink_rate_per_min(list(self.blink_times),BLINK_WINDOW_SEC)
         if self.latest_concentration_score is not None:
             try:
-                is_focused = bool(judge_focused(self.latest_concentration_score, self.latest_features))
+                is_focused = bool(concentration.judge_focused(self.latest_concentration_score, self.latest_features))
             except Exception as e:
                 log_rate_limited("concentration.judge_focused", e)
                 is_focused = False
