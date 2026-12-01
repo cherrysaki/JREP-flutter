@@ -10,7 +10,9 @@ from .face import FaceLandmarksDetector, MODELS_DIR
 
 class IrisDetector():
     def __init__(self) -> None:    
-        self.iris_detector = MediaPipeIris(pretrained=True)
+        self.iris_detector = MediaPipeIris(pretrained=True).eval()
+        # 64x64 の小さなモデルなので、スレッドを増やすと逆に遅くなる
+        torch.set_num_threads(2)
         self.face_landmarks_detector = FaceLandmarksDetector()
         self.patch_size = 64
 
@@ -60,6 +62,8 @@ class IrisDetector():
 
         return eye_contour, eye_iris
 
+    # 推論だけなので勾配計算を止める（付けたままだと 1 回 40ms 近くかかり、画面が重くなる）
+    @torch.inference_mode()
     def predict(self, image, isLeft=True):
         self.iris_detector.eval()
         

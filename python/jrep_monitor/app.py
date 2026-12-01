@@ -882,11 +882,19 @@ class IntegratedMonitorWindow(QWidget):
             b,a=signal.butter(4,[0.75/nyq,3.0/nyq],btype='band')
             g2=-signal.filtfilt(b,a,g)
         except: return
-        g2n=(g2-np.mean(g2))/np.std(g2) if np.std(g2)>1e-6 else g2-np.mean(g2)
-        self.ax.clear(); self.ax.plot(t_rel,g2n,color='#00897B',linewidth=1.5)
-        self.ax.set_ylim(-3,3); self.ax.axis('off')
-        self.canvas.draw()
         self._last_t_rel=t_rel; self._last_g2=g2
+        # グラフの描き直しは重いので 0.2 秒に 1 回、線のデータだけ差し替える
+        now=time.time()
+        if now-getattr(self,'_last_plot_time',0.0)<0.2: return
+        self._last_plot_time=now
+        g2n=(g2-np.mean(g2))/np.std(g2) if np.std(g2)>1e-6 else g2-np.mean(g2)
+        if getattr(self,'_vpg_line',None) is None:
+            self._vpg_line,=self.ax.plot(t_rel,g2n,color='#00897B',linewidth=1.5)
+            self.ax.set_ylim(-3,3); self.ax.axis('off')
+        else:
+            self._vpg_line.set_data(t_rel,g2n)
+        self.ax.set_xlim(0,max(float(t_rel[-1]),1e-3))
+        self.canvas.draw_idle()
 
     # ----------------------------------------------------------
     # 虹彩・瞬き 処理
