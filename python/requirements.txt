@@ -1,0 +1,12 @@
+# Python 3.9〜3.12（mediapipe が 3.13 未対応のため）
+numpy
+scipy
+opencv-contrib-python  # mediapipe と同じ版を使う（opencv-python と同時に入れると壊れる）
+PyQt5
+matplotlib
+requests
+torch
+torchvision
+mediapipe==0.10.14
+Pillow
+tqdm
