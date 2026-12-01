@@ -67,3 +67,9 @@ node_modules/
 
 # dataconnect generated files
 .dataconnect
+
+# macOS
+.DS_Store
+
+# 会議のスクリーンショット（個人が写っているため公開リポジトリに含めない）
+スクリーンショット*.png
