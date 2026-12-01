@@ -82,28 +82,6 @@ Python 版と Web 版は同じ式なので、片方を変えたらもう片方�
 
 作業時間・休憩時間を変えたら、`app_prefs.dart` の `_maxWorkSeconds`・`_maxBreakSeconds` も同じ値にしてください。
 
-### 事前アンケート
-
-| 変えたいこと | ファイル | どこを |
-|---|---|---|
-| 選択肢（年齢の範囲、学年、不調の種類 など） | `jrep_flutter/lib/record_model.dart` | `SurveyOptions` |
-| スプレッドシートに入る文字列の形（例「週3回・30分〜1時間」） | 同上 | `BasicInformation` などの `get` で始まる部分 |
-| 設問の文言・並び・プルダウンか選択ボタンか | `jrep_flutter/lib/screens/pre_survey/` の各画面 | `build` の中 |
-| 必須にする設問 | 同上 | `_isInputValid` |
-| どの設問を初めての人だけ／その日の最初だけに聞くか | `jrep_flutter/lib/screens/pre_survey/basic_information_view.dart` | `if (vm.needsProfile)`（初めての人）・`if (vm.needsDaily)`（その日の最初）で囲まれた部分 |
-
-聞くかどうかは、被験者 ID ごとの回答記録（Firestore の `subjects`）から自動で決まります。
-
-### データの送り先
-
-| データ | 保存先 | 送り先を変える場所 |
-|---|---|---|
-| 事前・作業後・休憩後アンケート | スプレッドシート「JREP」の `PreSurvey` / `AfterWorkSurvey` / `AfterBreakSurvey` タブ、Firestore の同名コレクション | `jrep_flutter/lib/monitor/camera_monitor.dart` の `kGasUrl` |
-| 計測中の集中判定・顔・心拍（60 秒ごと） | スプレッドシートの `FocusStatus` / `Face` / `Vitals` タブ | Web: 同上 ／ Python: `python/jrep_monitor/config.py` の `GAS_URL` |
-| Python 版の生データ | 手元の `python/logs/features_*.csv` | `python/jrep_monitor/config.py` の `LOG_DIR` |
-
-スプレッドシートの列名は、アプリが送る項目名（`record_model.dart` の `postToGas({...})` のキー）と同じです。
-
 ## デプロイ（Web アプリ）
 
 ```bash
