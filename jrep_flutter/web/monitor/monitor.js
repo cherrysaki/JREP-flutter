@@ -1,11 +1,12 @@
-// 集中モニター（all2.py のブラウザ移植版）
-// カメラ映像から 瞬き・集中判定・眠気・離席・姿勢・脈波（心拍/血圧推定）を計測し、
+// 集中モニター（python/jrep_monitor のブラウザ移植版）
+// カメラ映像から 瞬き・集中スコア・眠気・離席・姿勢・脈波（心拍/血圧推定）を計測し、
 // 60秒ごとに GAS（スプレッドシート）へ送信、集中判定を Flutter 側へコールバックする。
 import {
   FaceLandmarker,
   FilesetResolver,
 } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs';
 import { butterBandpass, filtfilt, computeAllCyclesFeatures, calcHrFft } from './dsp.js';
+import { computeConcentrationScore, judgeFocused, FOCUS_THRESHOLD } from './concentration.js';
 
 const WASM_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm';
 const MODEL_URL =
@@ -44,6 +45,13 @@ const LEFT_EYE_71 = [
 const IRIS_A = [468, 469, 470, 471, 472];
 const IRIS_B = [473, 474, 475, 476, 477];
 
+// 集中スコア用のランドマーク（python/jrep_monitor/features.py と同じ番号）
+const SMOOTHING_WINDOW = 5;
+const L_EYE_OUTER = 33, L_EYE_INNER = 133, L_EYE_UP = 159, L_EYE_DOWN = 145;
+const R_EYE_OUTER = 263, R_EYE_INNER = 362, R_EYE_UP = 386, R_EYE_DOWN = 374;
+const L_IRIS = [469, 470, 471, 472]; // 33/133 側の目の黒目
+const R_IRIS = [474, 475, 476, 477]; // 263/362 側の目の黒目
+
 // ==============================================================
 // 瞬き・視線（all2.py: BlinkStateMachine をそのまま移植）
 // ==============================================================
@@ -56,17 +64,21 @@ class BlinkStateMachine {
     minCloseFrames = 1,
     maxCloseFrames = 18,
     smoothAlpha = 0.45,
-    adaptAlpha = 0.01,
+    fastAlpha = 0.85,
+    fastMarginRatio = 0.15,
+    adaptAlpha = 0.03,
     initCloseTh = 0.33,
     initOpenTh = 0.35,
   } = {}) {
     Object.assign(this, {
       calibSec, minSamples, kClose, kOpen, minCloseFrames, maxCloseFrames,
-      smoothAlpha, adaptAlpha, initCloseTh, initOpenTh,
+      smoothAlpha, fastAlpha, fastMarginRatio, adaptAlpha, initCloseTh, initOpenTh,
     });
     this.state = 'OPEN';
     this.closeFrames = 0;
     this.earSmooth = null;
+    // 状態遷移専用の追従の速い平滑値（速いまばたきの谷が EMA で埋もれないように）
+    this.earFast = null;
     this.calibStarted = null;
     this.calibDone = false;
     this.calibSamples = [];
@@ -127,6 +139,8 @@ class BlinkStateMachine {
       this.earSmooth === null
         ? earNow
         : (1 - this.smoothAlpha) * this.earSmooth + this.smoothAlpha * earNow;
+    this.earFast =
+      this.earFast === null ? earNow : (1 - this.fastAlpha) * this.earFast + this.fastAlpha * earNow;
 
     if (this.calibStarted === null) this.calibStarted = now;
     if (!this.calibDone) {
@@ -186,7 +200,10 @@ class BlinkStateMachine {
 
     let blinkEvent = false;
     if (this.state === 'OPEN') {
-      if (this.earSmooth < this.closeTh) {
+      // earFast は視線移動でも少し揺れるので、open/close 帯を fastMarginRatio 以上深く沈んだときだけ閉眼とみなす
+      const band = Math.max(this.openTh - this.closeTh, 1e-3);
+      const fastCloseTh = this.closeTh - this.fastMarginRatio * band;
+      if (this.earFast < fastCloseTh || this.earSmooth < this.closeTh) {
         this.state = 'CLOSED';
         this.closeFrames = 1;
       } else if (this.openMean !== null && this.earSmooth > this.openTh) {
@@ -194,7 +211,7 @@ class BlinkStateMachine {
       }
     } else {
       this.closeFrames += 1;
-      if (this.earSmooth > this.openTh) {
+      if (this.earFast > this.openTh || this.earSmooth > this.openTh) {
         if (this.minCloseFrames <= this.closeFrames && this.closeFrames <= this.maxCloseFrames) {
           blinkEvent = true;
         }
@@ -250,6 +267,75 @@ function computeEyeMetrics(pts, iris, prevGaze) {
   return { ear, gaze, speed, center, eyeWidth };
 }
 
+function std(a) {
+  if (a.length < 2) return 0.0;
+  const m = mean(a);
+  return Math.sqrt(mean(a.map((v) => (v - m) ** 2)));
+}
+
+function dist(p, q) {
+  return Math.hypot(p[0] - q[0], p[1] - q[1]);
+}
+
+// 顔の変換行列（4x4, 列優先）から頭の向き（度）を出す。正面 ≒ 0°
+function headPoseFromMatrix(m) {
+  if (!m || !m.data || m.data.length < 16) return null;
+  const d = m.data;
+  const R = (r, c) => d[c * 4 + r];
+  const sy = Math.hypot(R(0, 0), R(1, 0));
+  let x, y, z;
+  if (sy > 1e-6) {
+    x = Math.atan2(R(2, 1), R(2, 2));
+    y = Math.atan2(-R(2, 0), sy);
+    z = Math.atan2(R(1, 0), R(0, 0));
+  } else {
+    x = Math.atan2(-R(1, 2), R(1, 1));
+    y = Math.atan2(-R(2, 0), sy);
+    z = 0;
+  }
+  const deg = 180 / Math.PI;
+  return { pitch: x * deg, yaw: y * deg, roll: z * deg };
+}
+
+// 視線の位置（gaze_x: 正面0.5、gaze_y: 正面0.45）と目の開き（EAR）
+function gazeAndEar(pts) {
+  const irisCenter = (idx) => [mean(idx.map((i) => pts[i][0])), mean(idx.map((i) => pts[i][1]))];
+  const norm = (iris, outer, inner, up, down) => {
+    const w = dist(pts[outer], pts[inner]);
+    const h = dist(pts[up], pts[down]);
+    if (w < 1e-6 || h < 1e-6) return [0.5, 0.45];
+    return [dist(iris, pts[outer]) / w, dist(iris, pts[up]) / h];
+  };
+  const earOf = (outer, inner, up, down) => {
+    const w = dist(pts[outer], pts[inner]);
+    return w < 1e-6 ? 0 : dist(pts[up], pts[down]) / w;
+  };
+  const [lgx, lgy] = norm(irisCenter(L_IRIS), L_EYE_OUTER, L_EYE_INNER, L_EYE_UP, L_EYE_DOWN);
+  const [rgx, rgy] = norm(irisCenter(R_IRIS), R_EYE_OUTER, R_EYE_INNER, R_EYE_UP, R_EYE_DOWN);
+  return {
+    gazeX: (lgx + (1 - rgx)) / 2,
+    gazeY: (lgy + rgy) / 2,
+    ear: (earOf(L_EYE_OUTER, L_EYE_INNER, L_EYE_UP, L_EYE_DOWN) + earOf(R_EYE_OUTER, R_EYE_INNER, R_EYE_UP, R_EYE_DOWN)) / 2,
+  };
+}
+
+// 生データパネルに出す項目: [キー, 表示名, 小数桁, 符号を付けるか]
+const RAW_FIELDS = [
+  ['yaw', '頭の向き 左右 yaw (°)', 1, true],
+  ['pitch', '頭の向き 上下 pitch (°)', 1, true],
+  ['roll', '首のかしげ roll (°)', 1, true],
+  ['yawStd', '頭の揺れ 左右', 2],
+  ['pitchStd', '頭の揺れ 上下', 2],
+  ['gazeX', '視線 左右 (正面0.5)', 3],
+  ['gazeY', '視線 上下 (正面0.45)', 3],
+  ['gazeXStd', '視線の揺れ 左右', 3],
+  ['gazeYStd', '視線の揺れ 上下', 3],
+  ['ear', '目の開き EAR', 3],
+  ['blinkRatePerMin', '瞬き (回/分)', 1],
+  ['drowsyRatio', '眠気 (0〜1)', 2],
+  ['faceAreaRatio', '顔の大きさ', 3],
+];
+
 function formatDurationMmss(total) {
   total = Math.max(0, Math.trunc(total));
   const m = Math.floor(total / 60);
@@ -275,14 +361,14 @@ function round3(v) {
 // UI
 // ==============================================================
 const STYLE = `
-.jm-root{box-sizing:border-box;width:100%;height:100%;overflow-y:auto;padding:8px;
+.jm-root{box-sizing:border-box;width:100%;height:100%;overflow-y:auto;padding:8px;container-type:size;
   font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;color:#222;
   -webkit-overflow-scrolling:touch}
 .jm-root *{box-sizing:border-box}
 .jm-wrap{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}
 .jm-left{flex:1 1 320px;min-width:0}
 .jm-right{flex:1 1 280px;min-width:0;display:flex;flex-direction:column;gap:8px}
-.jm-video{position:relative;width:100%;aspect-ratio:4/3;background:#111;border-radius:12px;overflow:hidden}
+.jm-video{position:relative;width:100%;aspect-ratio:4/3;max-height:calc(100cqh - 96px);min-height:240px;background:#111;border-radius:12px;overflow:hidden}
 .jm-video video{display:none}
 .jm-video canvas{width:100%;height:100%;object-fit:contain;transform:scaleX(-1);display:block}
 .jm-video.blink{outline:6px solid #E53935;outline-offset:-6px}
@@ -292,6 +378,10 @@ const STYLE = `
 .jm-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
   justify-content:center;gap:10px;color:#fff;text-align:center;padding:16px;font-size:14px}
 .jm-center:empty{display:none}
+.jm-center.cd{background:rgba(0,0,0,.6)}
+.jm-cd-num{font-size:72px;font-weight:800;line-height:1}
+.jm-cd-title{font-size:16px;font-weight:700}
+.jm-cd-msg{font-size:17px;font-weight:700;color:#FFE082;line-height:1.5}
 .jm-btn{appearance:none;border:none;border-radius:10px;padding:10px 16px;font-size:15px;font-weight:600;
   background:#1976D2;color:#fff;cursor:pointer}
 .jm-btn:disabled{background:#9e9e9e;cursor:default}
@@ -308,8 +398,15 @@ const STYLE = `
 .jm-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px}
 .jm-row input{width:64px;padding:4px 6px;font-size:14px;border:1px solid #bbb;border-radius:6px}
 .jm-small{font-size:11px;color:#777}
-.jm-banner{border-radius:10px;padding:8px 10px;font-size:14px;font-weight:600;background:#FFF3E0;color:#E65100}
+.jm-banner{border-radius:10px;padding:8px 10px;margin-bottom:6px;font-size:14px;font-weight:600;background:#FFF3E0;color:#E65100}
 .jm-banner:empty{display:none}
+.jm-raw{background:#fff;border-radius:10px;padding:6px 10px;font-size:12px}
+.jm-raw summary{cursor:pointer;font-weight:700;color:#555;padding:2px 0}
+.jm-raw table{width:100%;border-collapse:collapse;margin-top:4px}
+.jm-raw td{padding:1px 2px;border-bottom:1px solid #f0f0f0}
+.jm-raw td.n{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;font-family:Menlo,monospace}
+.jm-raw td.p{color:#C62828}
+.jm-raw .f{margin-top:4px;font-weight:700;color:#00695C}
 `;
 
 function el(tag, attrs = {}, children = []) {
@@ -368,6 +465,7 @@ class FocusMonitor {
     this.banner = el('div', { class: 'jm-banner' });
 
     const cards = {
+      score: card('集中スコア', '/100', '#00695C'),
       blinkTotal: card('瞬き合計', '回'),
       blinkWindow: card(`瞬き(${BLINK_WINDOW_SEC}s)`, '回'),
       blinkRate: card('瞬き率', '/分'),
@@ -383,6 +481,23 @@ class FocusMonitor {
     };
     this.cards = Object.fromEntries(Object.entries(cards).map(([k, v]) => [k, v.v]));
     const grid = el('div', { class: 'jm-grid' }, Object.values(cards).map((x) => x.c));
+
+    // 生データと減点の内訳（集中スコアの計算に使っている値）
+    this.rawCells = {};
+    const rawRows = RAW_FIELDS.map(([key, label]) => {
+      const v = el('td', { class: 'n', text: '-' });
+      this.rawCells[key] = v;
+      return el('tr', {}, [el('td', { text: label }), v]);
+    });
+    this.penaltyBody = el('tbody');
+    this.scoreFormula = el('div', { class: 'f', text: '-' });
+    const raw = el('details', { class: 'jm-raw', open: '' }, [
+      el('summary', { text: '生データと集中スコアの内訳' }),
+      el('table', {}, [el('tbody', {}, rawRows)]),
+      el('div', { class: 'jm-small', text: '減点（100点からこれを引いたのが集中スコア）' }),
+      el('table', {}, [this.penaltyBody]),
+      this.scoreFormula,
+    ]);
 
     this.vpgCanvas = el('canvas', { width: '600', height: '120' });
     this.vpgParams = el('div', { class: 'jm-small', text: 'a:-  b:-  d:-' });
@@ -425,8 +540,8 @@ class FocusMonitor {
 
     this.root = el('div', { class: 'jm-root' }, [
       el('div', { class: 'jm-wrap' }, [
-        el('div', { class: 'jm-left' }, [this.videoBox, this.statusEl, tip]),
-        el('div', { class: 'jm-right' }, [this.focusEl, this.banner, grid, vpg, this.notifyBtn]),
+        el('div', { class: 'jm-left' }, [this.banner, this.videoBox, this.statusEl, tip]),
+        el('div', { class: 'jm-right' }, [this.focusEl, grid, raw, vpg, this.notifyBtn]),
       ]),
     ]);
   }
@@ -441,6 +556,7 @@ class FocusMonitor {
   }
 
   _showCenter(message, buttonLabel, onClick) {
+    this.center.classList.remove('cd');
     this.center.replaceChildren();
     if (!message) return;
     this.center.appendChild(el('div', { text: message }));
@@ -465,6 +581,7 @@ class FocusMonitor {
           baseOptions: { modelAssetPath: MODEL_URL, delegate },
           runningMode: 'VIDEO',
           numFaces: 1,
+          outputFacialTransformationMatrixes: true, // 頭の向き（集中スコア用）
         });
       try {
         this.landmarker = await make('GPU');
@@ -533,6 +650,15 @@ class FocusMonitor {
     this.faceTooCloseSince = null;
     this.lastFaceCloseNotificationTime = null;
     this.postureWarningActive = false;
+    this.yawHist = [];
+    this.pitchHist = [];
+    this.rollHist = [];
+    this.gazeXHist = [];
+    this.gazeYHist = [];
+    this.scoreEarHist = [];
+    this.latestScore = null;
+    this.latestFeatures = null;
+    this.latestPenalties = null;
     this.lastVpgAnalysis = 0;
     this.lastFrameMs = 0;
     this.lastVideoTime = -1;
@@ -572,6 +698,11 @@ class FocusMonitor {
       return false;
     }
     this._showCenter('');
+    const countdownSec = Math.max(0, Math.trunc(this.opts.countdownSec || 0));
+    if (countdownSec > 0) {
+      const ok = await this._runCountdown(countdownSec);
+      if (!ok) return false; // カウントダウン中に停止された
+    }
     this._resetState();
     this.running = true;
     this.calibBtn.disabled = false;
@@ -579,10 +710,77 @@ class FocusMonitor {
     this._setStatus('瞬き校正中...');
     this._startTicker();
     this._acquireWakeLock();
+    try {
+      if (typeof this.opts.onMeasureStart === 'function') this.opts.onMeasureStart();
+    } catch (e) {
+      console.warn(e);
+    }
     return true;
   }
 
+  // 計測開始前のカウントダウン。カメラ映像をプレビューしながら、マスクを外すよう案内する。
+  // 途中で stop() されたら false を返す。
+  _runCountdown(sec) {
+    this._setStatus('まもなく計測を開始します');
+    const token = {};
+    this._countdown = token;
+    const num = el('div', { class: 'jm-cd-num' });
+    this.center.replaceChildren(
+      el('div', { class: 'jm-cd-title', text: '計測開始まで' }),
+      num,
+      el('div', {
+        class: 'jm-cd-msg',
+        text: 'マスクや帽子を外し、顔全体がカメラに映るようにしてください。',
+      }),
+      el('div', { text: '画面の正面に座り、カメラの方を向いてください。' }),
+    );
+    this.center.classList.add('cd');
+
+    const draw = () => {
+      if (this._countdown !== token) return;
+      const v = this.video;
+      if (v.readyState >= 2 && v.videoWidth) {
+        if (this.canvas.width !== v.videoWidth || this.canvas.height !== v.videoHeight) {
+          this.canvas.width = v.videoWidth;
+          this.canvas.height = v.videoHeight;
+        }
+        this.ctx.drawImage(v, 0, 0, v.videoWidth, v.videoHeight);
+      }
+      requestAnimationFrame(draw);
+    };
+    requestAnimationFrame(draw);
+
+    return new Promise((resolve) => {
+      let left = sec;
+      num.textContent = String(left);
+      const timer = setInterval(() => {
+        if (this._countdown !== token) {
+          clearInterval(timer);
+          resolve(false);
+          return;
+        }
+        left -= 1;
+        if (left > 0) {
+          num.textContent = String(left);
+          return;
+        }
+        clearInterval(timer);
+        this._countdown = null;
+        this._showCenter('');
+        resolve(true);
+      }, 1000);
+    });
+  }
+
   async stop({ sendFinal = true } = {}) {
+    if (this._countdown) {
+      // カウントダウン中に停止：計測は始まっていないので送信しない
+      this._countdown = null;
+      this._stopStream();
+      this._setStatus('停止');
+      this._showCenter('停止中');
+      return;
+    }
     if (!this.running) return;
     this.running = false;
     this._stopTicker();
@@ -676,7 +874,8 @@ class FocusMonitor {
     const pts = lm ? lm.map((p) => [p.x * W, p.y * H]) : null;
 
     this._processVpg(pts, W, H);
-    this._processIris(pts, W, H);
+    const matrix = result && result.facialTransformationMatrixes && result.facialTransformationMatrixes[0];
+    this._processIris(pts, W, H, matrix);
 
     const t = nowSec();
     if (t - this.lastVpgAnalysis >= 1.0) {
@@ -972,19 +1171,19 @@ class FocusMonitor {
   }
 
   // ---------------- 虹彩・瞬き ----------------
-  _processIris(pts, W, H) {
+  _processIris(pts, W, H, matrix) {
     const now = nowSec();
     while (this.blinkTimes.length && this.blinkTimes[0] < now - BLINK_WINDOW_SEC) this.blinkTimes.shift();
 
     let blinkWindow = this.blinkTimes.length;
     const rate = blinkWindow * (60.0 / BLINK_WINDOW_SEC);
-    const isFocused = blinkWindow < BLINK_FALSE_THRESHOLD;
+    // 集中スコアがまだ出ていない間の予備判定（瞬き回数）
+    let isFocused = blinkWindow < BLINK_FALSE_THRESHOLD;
     const absenceTotal = this._currentAbsenceTotal(now);
     const sessionElapsed = this._currentSessionElapsed(now);
 
     let calibReady = this.leftBlinker.calibDone && this.rightBlinker.calibDone;
     const faceDetected = !!pts;
-    this._updateFocusedTime(now, isFocused, calibReady, faceDetected);
     const ctx = this.ctx;
     let overlayText = '';
 
@@ -1053,6 +1252,45 @@ class FocusMonitor {
         if (m.gaze && m.center && m.eyeWidth) drawArrow(ctx, m.center, m.gaze, m.eyeWidth, color);
       }
 
+      // 集中スコア（生データ → concentration.js）
+      const pose = headPoseFromMatrix(matrix);
+      if (pose && pts.length >= 478) {
+        const push = (arr, v) => {
+          arr.push(v);
+          if (arr.length > SMOOTHING_WINDOW) arr.shift();
+        };
+        const g = gazeAndEar(pts);
+        push(this.yawHist, pose.yaw);
+        push(this.pitchHist, pose.pitch);
+        push(this.rollHist, pose.roll);
+        push(this.gazeXHist, g.gazeX);
+        push(this.gazeYHist, g.gazeY);
+        push(this.scoreEarHist, g.ear);
+        this.latestFeatures = {
+          yaw: mean(this.yawHist),
+          pitch: mean(this.pitchHist),
+          roll: mean(this.rollHist),
+          yawStd: std(this.yawHist),
+          pitchStd: std(this.pitchHist),
+          gazeX: mean(this.gazeXHist),
+          gazeY: mean(this.gazeYHist),
+          gazeXStd: std(this.gazeXHist),
+          gazeYStd: std(this.gazeYHist),
+          ear: mean(this.scoreEarHist),
+          blinkRatePerMin: blinkWindow * (60.0 / BLINK_WINDOW_SEC),
+          drowsyRatio: this.latestDrowsyRatio,
+          faceX: this.faceX,
+          faceY: this.faceY,
+          faceAreaRatio: this.faceAreaRatio ?? 0,
+          seatedPercentage: this.seatedPercentage,
+          elapsedSec: sessionElapsed,
+        };
+        const { score, penalties } = computeConcentrationScore(this.latestFeatures);
+        this.latestScore = score;
+        this.latestPenalties = penalties;
+        isFocused = judgeFocused(score, this.latestFeatures);
+      }
+
       calibReady = lCalib && rCalib;
       if (!calibReady) {
         const hint = !lCalib ? lHint : rHint;
@@ -1060,12 +1298,16 @@ class FocusMonitor {
       }
     } else {
       this.faceAreaRatio = null;
+      this.latestScore = null;
+      this.latestFeatures = null;
+      this.latestPenalties = null;
       this._handleFaceAbsent(now);
       if (!calibReady) overlayText = '顔をカメラ中央に合わせてください';
       else overlayText = '顔が検出されていません';
     }
     this.overlay.textContent = overlayText;
     this.overlay.style.whiteSpace = 'pre-line';
+    this._updateFocusedTime(now, isFocused, calibReady, faceDetected);
 
     if (calibReady) {
       if (this.statusEl.textContent.startsWith('瞬き校正中')) this._setStatus('計測中...');
@@ -1073,11 +1315,13 @@ class FocusMonitor {
       this._setStatus('瞬き校正中...');
     }
 
-    this._updateFocusNotification(now, isFocused, calibReady);
+    // 集中度低下の警告は表示しない（Flutter 側のダイアログも廃止）
     this._updateFaceCloseNotification(now, this.faceAreaRatio, faceDetected);
 
     // 表示更新
     const cards = this.cards;
+    cards.score.textContent = this.latestScore === null ? '-' : String(this.latestScore);
+    this._updateRawPanel(isFocused);
     cards.blinkTotal.textContent = String(this.blinkTotal);
     cards.blinkWindow.textContent = String(blinkWindow);
     cards.blinkRate.textContent = rate.toFixed(1);
@@ -1099,6 +1343,30 @@ class FocusMonitor {
     }
   }
 
+  _updateRawPanel(isFocused) {
+    const f = this.latestFeatures;
+    for (const [key, , digits, signed] of RAW_FIELDS) {
+      const v = f ? f[key] : null;
+      this.rawCells[key].textContent =
+        v === null || v === undefined ? '-' : (signed && v >= 0 ? '+' : '') + v.toFixed(digits);
+    }
+    const p = this.latestPenalties;
+    if (!p || this.latestScore === null) {
+      this.penaltyBody.replaceChildren();
+      this.scoreFormula.textContent = '集中スコア: -（顔が検出されると表示されます）';
+      return;
+    }
+    this.penaltyBody.replaceChildren(
+      ...Object.entries(p).map(([k, v]) =>
+        el('tr', {}, [el('td', { text: k }), el('td', { class: 'n p', text: `-${v.toFixed(1)}` })])
+      )
+    );
+    const total = Object.values(p).reduce((s, v) => s + v, 0);
+    this.scoreFormula.textContent = `100 - ${total.toFixed(1)} = ${this.latestScore} 点 → ${
+      isFocused ? '集中' : '非集中'
+    }（基準 ${FOCUS_THRESHOLD} 点）`;
+  }
+
   // ---------------- GAS 送信 ----------------
   _sendGas(isFinal) {
     const now = nowSec();
@@ -1109,7 +1377,10 @@ class FocusMonitor {
     while (this.blinkTimes.length && this.blinkTimes[0] < now - BLINK_WINDOW_SEC) this.blinkTimes.shift();
     const blinkWindow = this.blinkTimes.length;
     const rate = blinkWindow * (60.0 / BLINK_WINDOW_SEC);
-    const isFocused = blinkWindow < BLINK_FALSE_THRESHOLD;
+    const isFocused =
+      this.latestScore !== null
+        ? judgeFocused(this.latestScore, this.latestFeatures)
+        : blinkWindow < BLINK_FALSE_THRESHOLD;
     const blinkReady = this.leftBlinker.calibDone && this.rightBlinker.calibDone;
     const sid = this.subjectId;
     const gasUrl = this.opts && this.opts.gasUrl;
@@ -1146,6 +1417,7 @@ class FocusMonitor {
       seatedPercentage: round3(this.seatedPercentage),
       totalMeasurementTimeSec: round3(sessionElapsed),
       focusedTimeSec: round3(this.focusedTimeSec),
+      concentrationScore: this.latestScore,
     });
     post({
       sheet: 'Vitals',
