@@ -19,6 +19,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   await AppPrefs.init();
+  if (AppPrefs.discardStaleSession()) {
+    debugPrint('古いセッションを破棄してホームに戻しました');
+  }
   runApp(const JrepApp());
 }
 
@@ -56,6 +59,13 @@ class RootView extends StatelessWidget {
     );
   }
 
+  QuestionnaireViewModel _questionnaire(SessionContext session) =>
+      QuestionnaireViewModel(
+        session: session,
+        needsProfile: AppPrefs.sessionNeedsProfile,
+        needsDaily: AppPrefs.sessionNeedsDaily,
+      );
+
   @override
   Widget build(BuildContext context) {
     if (AppPrefs.subjectId.isEmpty) {
@@ -67,14 +77,11 @@ class RootView extends StatelessWidget {
       case AppScreen.home:
         return const HomeView();
       case AppScreen.basicInfo:
-        return BasicInformationView(
-            vm: QuestionnaireViewModel(session: session));
+        return BasicInformationView(vm: _questionnaire(session));
       case AppScreen.mentalSurvey:
-        return MentalPreSurveyView(
-            vm: QuestionnaireViewModel(session: session));
+        return MentalPreSurveyView(vm: _questionnaire(session));
       case AppScreen.freeSurvey:
-        return FreeAnswerSurveyView(
-            vm: QuestionnaireViewModel(session: session));
+        return FreeAnswerSurveyView(vm: _questionnaire(session));
       case AppScreen.displayRecord:
         return DisplayRecordView(session: session);
       case AppScreen.afterWorkSurvey:

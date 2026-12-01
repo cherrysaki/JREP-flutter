@@ -18,12 +18,20 @@ class AfterWorkSurveyView extends StatefulWidget {
 }
 
 class _AfterWorkSurveyViewState extends State<AfterWorkSurveyView> {
-  int _concentration = 3;
-  int _fatigue = 3;
-  int _comfort = 3;
+  int? _concentration;
+  int? _fatigue;
+  int? _comfort;
   bool _isSending = false;
 
   Future<void> _submit() async {
+    if (_concentration == null || _fatigue == null || _comfort == null) {
+      await showOkDialog(
+        context,
+        title: '入力に不足があります',
+        message: '集中度・疲労感・快適度をすべて選択してください。',
+      );
+      return;
+    }
     setState(() => _isSending = true);
     try {
       widget.vm.concentration = _concentration;

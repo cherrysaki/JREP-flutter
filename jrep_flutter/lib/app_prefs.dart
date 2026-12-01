@@ -39,6 +39,51 @@ class AppPrefs {
   static double get breakStartedAt => _prefs.getDouble('breakStartedAt') ?? 0;
   static set breakStartedAt(double v) => _prefs.setDouble('breakStartedAt', v);
 
+  // 今回のセッションで初回のみ／1日1回の項目を聞くか（リロード時の復元用）
+  static bool get sessionNeedsProfile =>
+      _prefs.getBool('sessionNeedsProfile') ?? true;
+  static set sessionNeedsProfile(bool v) =>
+      _prefs.setBool('sessionNeedsProfile', v);
+
+  static bool get sessionNeedsDaily => _prefs.getBool('sessionNeedsDaily') ?? true;
+  static set sessionNeedsDaily(bool v) => _prefs.setBool('sessionNeedsDaily', v);
+
   static void removeWorkStartedAt() => _prefs.remove('workStartedAt');
   static void removeBreakStartedAt() => _prefs.remove('breakStartedAt');
+
+  // 途中で閉じたセッションを捨てる基準（秒）
+  // 実験全体（事前アンケート＋作業90分＋休憩20分＋作業90分）の上限
+  static const _maxSessionSeconds = 5 * 60 * 60;
+  // 作業90分・休憩20分を過ぎてからの猶予
+  static const _graceSeconds = 30 * 60;
+  static const _maxWorkSeconds = 90 * 60;
+  static const _maxBreakSeconds = 20 * 60;
+
+  /// 起動時に呼ぶ。途中で閉じた古いセッションが残っていればホームに戻す。
+  /// 戻した場合は true。
+  static bool discardStaleSession() {
+    final screen = currentScreen;
+    if (screen == 'home') return false;
+
+    final now = DateTime.now().millisecondsSinceEpoch / 1000.0;
+    bool olderThan(double startedAt, int limit) =>
+        startedAt > 0 && now - startedAt > limit;
+
+    final stale = sessionStartedAt <= 0 ||
+        olderThan(sessionStartedAt, _maxSessionSeconds) ||
+        (screen == 'displayRecord' &&
+            olderThan(workStartedAt, _maxWorkSeconds + _graceSeconds)) ||
+        (screen == 'breakView' &&
+            olderThan(breakStartedAt, _maxBreakSeconds + _graceSeconds));
+    if (!stale) return false;
+
+    afterBreakSurveyCount = 0;
+    afterWorkSurveyCount = 0;
+    currentScreen = 'home';
+    sessionId = '';
+    sessionStartedAt = 0;
+    removeWorkStartedAt();
+    removeBreakStartedAt();
+    return true;
+  }
 }

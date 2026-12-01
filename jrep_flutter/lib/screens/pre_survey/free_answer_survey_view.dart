@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../app_prefs.dart';
 import '../../record_model.dart';
-import '../display_record_view.dart';
 import '../widgets.dart';
+import 'submit_questionnaire.dart';
 
 /// 事前アンケート：自由記述（Swift: FreeAnswerSurveyView）
 class FreeAnswerSurveyView extends StatefulWidget {
@@ -42,24 +41,8 @@ class _FreeAnswerSurveyViewState extends State<FreeAnswerSurveyView> {
     if (!confirmed || !mounted) return;
 
     setState(() => _isSending = true);
-    try {
-      await vm.submitAll();
-      if (!mounted) return;
-      // 作業開始時刻を保存
-      AppPrefs.workStartedAt = DateTime.now().millisecondsSinceEpoch / 1000.0;
-      AppPrefs.currentScreen = AppScreen.displayRecord.rawValue;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => DisplayRecordView(session: vm.session),
-        ),
-      );
-    } catch (e) {
-      if (mounted) {
-        await showOkDialog(context, title: '送信エラー', message: '$e');
-      }
-    } finally {
-      if (mounted) setState(() => _isSending = false);
-    }
+    await submitQuestionnaireAndStartWork(context, vm);
+    if (mounted) setState(() => _isSending = false);
   }
 
   Widget _answerField({
@@ -105,7 +88,7 @@ class _FreeAnswerSurveyViewState extends State<FreeAnswerSurveyView> {
         body: ListView(
           children: [
             FormSection(
-              header: '自由記述アンケート',
+              header: '自由記述アンケート（1日1回）',
               children: [
                 _answerField(
                   question: '現在の集中を妨げる要因があれば教えてください。',

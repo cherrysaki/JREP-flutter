@@ -21,6 +21,14 @@ class _MentalPreSurveyViewState extends State<MentalPreSurveyView> {
   static const _degreeDesc = '1=全く感じない　5=非常に感じる';
 
   Future<void> _onNext() async {
+    if (!vm.mental.isComplete) {
+      await showOkDialog(
+        context,
+        title: '入力に不足があります',
+        message: '心身の状態の5項目すべてを1〜5で選択してください。',
+      );
+      return;
+    }
     final confirmed = await showConfirmDialog(
       context,
       title: '入力内容を送信しますか？',
@@ -49,7 +57,7 @@ class _MentalPreSurveyViewState extends State<MentalPreSurveyView> {
         body: ListView(
           children: [
             FormSection(
-              header: '心身の状態',
+              header: '心身の状態（1日1回）',
               children: [
                 RatingRow(
                   title: '現在の体調',
@@ -103,6 +111,9 @@ class _MentalPreSurveyViewState extends State<MentalPreSurveyView> {
               ],
             ),
             FormSection(
+              footer: vm.mental.isComplete
+                  ? null
+                  : const Text('5項目すべてを選択してください。'),
               children: [
                 FilledButton(
                   onPressed: _onNext,

@@ -9,3 +9,6 @@ const String kGasUrl =
 
 /// 60秒ごと（と停止時）に呼ばれる。isFocused は all2.py の FocusStatus と同じ判定。
 typedef FocusStatusCallback = void Function(bool isFocused, bool isFinal);
+
+/// カウントダウンが終わって計測を開始したときに呼ばれる。
+typedef MeasureStartCallback = void Function();

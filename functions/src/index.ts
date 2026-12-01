@@ -67,6 +67,8 @@ export const importFromSheet = functions.https.onRequest(async (req, res) => {
 });
 
 
+// NOTE: アンケートのスプレッドシート反映は、Flutter アプリから GAS に直接 POST する方式に変更した
+// （lib/gas/gas_client.dart）。以下の export* をデプロイするとシートに二重に書き込まれるので、デプロイしないこと。
 const GAS_WEBAPP_URL = process.env.GAS_WEBAPP_URL;
 
 async function postToGAS(payload: any) {

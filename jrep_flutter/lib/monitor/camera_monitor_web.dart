@@ -21,6 +21,8 @@ extension type _StartOptions._(JSObject _) implements JSObject {
   external factory _StartOptions({
     String subjectId,
     String gasUrl,
+    int countdownSec,
+    JSFunction onMeasureStart,
     JSFunction onFocusStatus,
   });
 }
@@ -58,6 +60,8 @@ class CameraMonitor {
 
   static Future<bool> start({
     required String subjectId,
+    int countdownSec = 0,
+    MeasureStartCallback? onMeasureStart,
     required FocusStatusCallback onFocusStatus,
   }) async {
     final m = await _ready();
@@ -65,6 +69,8 @@ class CameraMonitor {
         .start(_StartOptions(
           subjectId: subjectId,
           gasUrl: kGasUrl,
+          countdownSec: countdownSec,
+          onMeasureStart: (() => onMeasureStart?.call()).toJS,
           onFocusStatus: ((bool isFocused, bool isFinal) =>
               onFocusStatus(isFocused, isFinal)).toJS,
         ))

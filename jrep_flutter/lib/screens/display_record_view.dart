@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 
 import '../app_prefs.dart';
@@ -10,8 +9,8 @@ import 'after_work_survey_view.dart';
 import 'widgets.dart';
 
 /// 作業中画面（Swift: DisplayRecordView）
-/// 経過時間の表示・90分で自動遷移・Firestore の集中度低下アラート
-/// Web ではこの画面に入るとカメラの集中モニターが自動で起動する
+/// 10秒のカウントダウン後に計測と経過時間の計測を始め、90分で自動的に作業後アンケートへ進む。
+/// Web ではこの画面に入るとカメラの集中モニターが自動で起動する。
 class DisplayRecordView extends StatefulWidget {
   final SessionContext session;
   const DisplayRecordView({super.key, required this.session});
@@ -21,69 +20,43 @@ class DisplayRecordView extends StatefulWidget {
 }
 
 class _DisplayRecordViewState extends State<DisplayRecordView> {
-  final _vm = FirestoreViewModel();
-  final _audioPlayer = AudioPlayer();
-
-  late DateTime _appearDate;
-  Duration _elapsed = Duration.zero;
-  Timer? _timer;
-
-  bool _hasAutoNavigated = false;
-  bool _alertShown = false;
-  bool _dialogOpen = false;
-  bool _monitorActive = false;
+  /// 計測開始前のカウントダウン（秒）
+  static const _countdownSec = 10;
 
   // 最大作業時間（秒）90分
   static const _maxWorkSeconds = 5400;
 
+  DateTime? _startDate; // null の間はカウントダウン中
+  Duration _elapsed = Duration.zero;
+  Timer? _timer;
+  Timer? _countdownTimer;
+  int _countdownLeft = _countdownSec;
+
+  bool _hasAutoNavigated = false;
+  bool _monitorActive = false;
+
   @override
   void initState() {
     super.initState();
-
-    // 保存された開始時刻がある場合はそれを使用、なければ現在時刻
-    final workStartedAt = AppPrefs.workStartedAt;
-    if (workStartedAt > 0) {
-      _appearDate = DateTime.fromMillisecondsSinceEpoch(
-          (workStartedAt * 1000).round());
-    } else {
-      _appearDate = DateTime.now();
-      AppPrefs.workStartedAt = _appearDate.millisecondsSinceEpoch / 1000.0;
-    }
-    _hasAutoNavigated = false;
-
     debugPrint('被験者ID${AppPrefs.subjectId}');
-    // Firestore リアルタイム監視開始
-    _vm.addListener(_onFirestoreUpdate);
-    _vm.startListening(subjectId: AppPrefs.subjectId, since: _appearDate);
-    _startMonitor();
-
-    // タイマー開始
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      setState(() {
-        _elapsed = DateTime.now().difference(_appearDate);
-      });
-
-      // 90分経過で自動遷移
-      if (_elapsed.inSeconds >= _maxWorkSeconds && !_hasAutoNavigated) {
-        _hasAutoNavigated = true;
-        _timer?.cancel();
-        _timer = null;
-        // 集中度低下ダイアログが開いていれば閉じてから遷移する
-        if (_dialogOpen) {
-          Navigator.of(context, rootNavigator: true).pop();
-        }
-        _goToAfterWorkSurvey();
-      }
-    });
+    if (CameraMonitor.isSupported) {
+      _startMonitor();
+    } else {
+      _startLocalCountdown();
+    }
   }
 
-  // カメラの集中モニターを起動し、判定結果を focusFlag に書き込む
+  // カメラの集中モニターを起動する。カウントダウンは monitor.js がカメラ映像の上に表示し、
+  // 計測が始まった時点で onMeasureStart が呼ばれる。判定結果は focusFlag に書き込む。
   Future<void> _startMonitor() async {
-    if (!CameraMonitor.isSupported) return;
     _monitorActive = true;
     final subjectId = AppPrefs.subjectId;
     await CameraMonitor.start(
       subjectId: subjectId,
+      countdownSec: _countdownSec,
+      onMeasureStart: () {
+        if (mounted) _startWorkTimer();
+      },
       onFocusStatus: (isFocused, isFinal) {
         FirestoreViewModel.saveFocusFlag(
           subjectId: subjectId,
@@ -94,11 +67,49 @@ class _DisplayRecordViewState extends State<DisplayRecordView> {
     );
   }
 
-  // 作業終了時：監視を止めてから最終データを送信する（停止後のアラートを防ぐ）
+  // カメラが無い環境向け：画面上でカウントダウンしてから開始する
+  void _startLocalCountdown() {
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return;
+      setState(() => _countdownLeft--);
+      if (_countdownLeft <= 0) {
+        t.cancel();
+        _startWorkTimer();
+      }
+    });
+  }
+
+  // 作業時間の計測を始める（再読み込み時は保存済みの開始時刻から続ける）
+  void _startWorkTimer() {
+    if (_startDate != null || _hasAutoNavigated) return;
+    final saved = AppPrefs.workStartedAt;
+    final start = saved > 0
+        ? DateTime.fromMillisecondsSinceEpoch((saved * 1000).round())
+        : DateTime.now();
+    if (saved <= 0) {
+      AppPrefs.workStartedAt = start.millisecondsSinceEpoch / 1000.0;
+    }
+    setState(() {
+      _startDate = start;
+      _elapsed = DateTime.now().difference(start);
+    });
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() => _elapsed = DateTime.now().difference(start));
+      if (_elapsed.inSeconds >= _maxWorkSeconds && !_hasAutoNavigated) {
+        _hasAutoNavigated = true;
+        _goToAfterWorkSurvey();
+      }
+    });
+  }
+
+  // 作業終了時：タイマーとカメラを止める（停止時に最終データを送信する）
   void _stopMonitor() {
     _timer?.cancel();
     _timer = null;
-    _vm.stopListening();
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
     if (!_monitorActive) return;
     _monitorActive = false;
     unawaited(CameraMonitor.stop());
@@ -107,54 +118,7 @@ class _DisplayRecordViewState extends State<DisplayRecordView> {
   @override
   void dispose() {
     _stopMonitor();
-    _timer?.cancel();
-    _vm.removeListener(_onFirestoreUpdate);
-    _vm.dispose();
-    _audioPlayer.dispose();
     super.dispose();
-  }
-
-  void _onFirestoreUpdate() {
-    if (_vm.showAlert && !_alertShown) {
-      _alertShown = true;
-      _showFocusAlert();
-    }
-  }
-
-  // 集中度低下アラート（音 + ダイアログ）。休憩に進むかどうかは本人が選ぶ
-  Future<void> _showFocusAlert() async {
-    // アラート音を再生（iOSシステム音1005相当）
-    unawaited(_audioPlayer.play(AssetSource('sounds/alert.wav')));
-
-    _dialogOpen = true;
-    final takeBreak = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        title: const Text('集中度が低下しています'),
-        content: const Text('少し休憩しませんか？\n休憩に進むと作業後アンケートに移ります。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('作業を続ける'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('休憩する'),
-          ),
-        ],
-      ),
-    );
-    _dialogOpen = false;
-    if (!mounted || _hasAutoNavigated) return;
-
-    if (takeBreak == true) {
-      _goToAfterWorkSurvey();
-    } else {
-      // 作業継続：次に集中度が下がったら再びアラートを出す
-      _alertShown = false;
-      _vm.resetAlert();
-    }
   }
 
   Future<void> _confirmEnd() async {
@@ -166,8 +130,7 @@ class _DisplayRecordViewState extends State<DisplayRecordView> {
       destructive: true,
     );
     if (!confirmed || !mounted) return;
-    _timer?.cancel();
-    _timer = null;
+    _hasAutoNavigated = true;
     _goToAfterWorkSurvey();
   }
 
@@ -194,6 +157,95 @@ class _DisplayRecordViewState extends State<DisplayRecordView> {
     return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
   }
 
+  // 上部の1行ステータス（経過時間・進捗・被験者ID）
+  Widget _statusBar(BuildContext context) {
+    final secondary = Theme.of(context).colorScheme.onSurfaceVariant;
+    final started = _startDate != null;
+    final small =
+        Theme.of(context).textTheme.bodySmall?.copyWith(color: secondary);
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Row(
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('経過時間',
+                    style: small?.copyWith(fontWeight: FontWeight.bold)),
+                Text(
+                  started ? _formatTime(_elapsed) : '--:--',
+                  style: const TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  LinearProgressIndicator(
+                    value: started
+                        ? (_elapsed.inSeconds / _maxWorkSeconds).clamp(0.0, 1.0)
+                        : 0,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    started
+                        ? '集中状態を計測しています。90分経過で自動的に評価へ進みます。'
+                        : 'まもなく計測を開始します。マスクを外し、顔がカメラに映るようにしてください。',
+                    style: small,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text('ID: ${AppPrefs.subjectId}', style: small),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // カメラが無い環境のカウントダウン表示
+  Widget _localCountdown(BuildContext context) {
+    final secondary = Theme.of(context).colorScheme.onSurfaceVariant;
+    if (_startDate != null) {
+      return Center(
+        child: Text('集中状態を監視中…', style: TextStyle(color: secondary)),
+      );
+    }
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('計測開始まで',
+              style: TextStyle(color: secondary, fontWeight: FontWeight.bold)),
+          Text('$_countdownLeft',
+              style:
+                  const TextStyle(fontSize: 72, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 24),
+            child: Text(
+              'マスクや帽子は外し、顔全体がカメラに映るようにしてください。',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final secondary = Theme.of(context).colorScheme.onSurfaceVariant;
@@ -206,121 +258,54 @@ class _DisplayRecordViewState extends State<DisplayRecordView> {
           title: const Text('作業'),
           centerTitle: true,
           automaticallyImplyLeading: false,
+          toolbarHeight: 44,
         ),
         body: GradientBackground(
           child: SafeArea(
             child: Column(
               children: [
-                SizedBox(height: withCamera ? 8 : 20),
-                if (!withCamera) ...[
-                  Text('作業中',
-                      style: Theme.of(context)
-                          .textTheme
-                          .headlineLarge
-                          ?.copyWith(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                ],
+                const SizedBox(height: 6),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Text(
-                    '集中状態を監視しています。\n90分経過で自動的に評価へ進みます。',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: secondary),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: _statusBar(context),
+                ),
+                const SizedBox(height: 6),
+                // カメラの集中モニター（web/monitor/monitor.js）
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: withCamera
+                        ? CameraMonitor.view()
+                        : _localCountdown(context),
                   ),
                 ),
-                SizedBox(height: withCamera ? 8 : 24),
-                // タイマー表示カード
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Card(
-                    child: Padding(
-                      padding:
-                          EdgeInsets.symmetric(vertical: withCamera ? 10 : 24),
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: Column(
-                          children: [
-                            Text('経過時間',
-                                style: TextStyle(
-                                    color: secondary,
-                                    fontWeight: FontWeight.bold)),
-                            SizedBox(height: withCamera ? 2 : 8),
-                            Text(
-                              _formatTime(_elapsed),
-                              style: TextStyle(
-                                fontSize: withCamera ? 36 : 64,
-                                fontWeight: FontWeight.w600,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures()
-                                ],
-                              ),
-                            ),
-                            SizedBox(height: withCamera ? 4 : 8),
-                            // 進捗（90分に対する割合）
-                            Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 16),
-                              child: LinearProgressIndicator(
-                                value: (_elapsed.inSeconds / _maxWorkSeconds)
-                                    .clamp(0.0, 1.0),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                if (withCamera) ...[
-                  const SizedBox(height: 8),
-                  // カメラの集中モニター（web/monitor/monitor.js）
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: CameraMonitor.view(),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text('被験者ID: ${AppPrefs.subjectId}',
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodySmall
-                          ?.copyWith(color: secondary)),
-                  const SizedBox(height: 8),
-                ] else ...[
-                  const SizedBox(height: 24),
-                  const Text('集中状態を監視中…'),
-                  const SizedBox(height: 4),
-                  Text('被験者ID: ${AppPrefs.subjectId}',
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodySmall
-                          ?.copyWith(color: secondary)),
-                  const Spacer(),
-                ],
+                const SizedBox(height: 6),
                 // 操作ボタン
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: _confirmEnd,
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text('指示がある時以外は押さないでください。',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(color: secondary)),
                       ),
-                      child: const Text('終了する',
-                          style: TextStyle(
-                              fontSize: 18, fontWeight: FontWeight.bold)),
-                    ),
+                      FilledButton(
+                        onPressed: _confirmEnd,
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 28, vertical: 12),
+                        ),
+                        child: const Text('終了する',
+                            style: TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.bold)),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 8),
-                Text('指示がある時以外は押さないでください。',
-                    style: Theme.of(context)
-                        .textTheme
-                        .bodySmall
-                        ?.copyWith(color: secondary)),
-                SizedBox(height: withCamera ? 12 : 24),
               ],
             ),
           ),

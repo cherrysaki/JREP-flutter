@@ -60,8 +60,9 @@ class FormSection extends StatelessWidget {
 }
 
 /// 1〜5 のセグメント選択（SwiftUI の segmented Picker 相当）
+/// value が null のときは何も選択されていない状態で表示する。
 class SegmentedRating extends StatelessWidget {
-  final int value;
+  final int? value;
   final ValueChanged<int> onChanged;
   final String Function(int)? labelBuilder;
 
@@ -88,9 +89,13 @@ class SegmentedRating extends StatelessWidget {
               ),
             ),
         ],
-        selected: {value},
+        selected: value == null ? <int>{} : {value!},
+        emptySelectionAllowed: true,
         showSelectedIcon: false,
-        onSelectionChanged: (selection) => onChanged(selection.first),
+        onSelectionChanged: (selection) {
+          // 選択済みの項目を再タップしても未選択には戻さない
+          if (selection.isNotEmpty) onChanged(selection.first);
+        },
       ),
     );
   }
@@ -100,7 +105,7 @@ class SegmentedRating extends StatelessWidget {
 /// （MentalPreSurveyView の ratingRow / 睡眠の質の行に相当）
 class RatingRow extends StatelessWidget {
   final String title;
-  final int value;
+  final int? value;
   final ValueChanged<int> onChanged;
   final String description;
   final String Function(int)? labelBuilder;
@@ -124,7 +129,7 @@ class RatingRow extends StatelessWidget {
           children: [
             Expanded(child: Text(title)),
             Text(
-              '$value / 5',
+              value == null ? '未選択' : '$value / 5',
               style: TextStyle(color: secondary, fontFeatures: const []),
             ),
           ],

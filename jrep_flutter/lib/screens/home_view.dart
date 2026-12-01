@@ -15,6 +15,8 @@ class HomeView extends StatefulWidget {
 }
 
 class _HomeViewState extends State<HomeView> {
+  bool _isLoading = false;
+
   @override
   void initState() {
     super.initState();
@@ -37,9 +39,30 @@ class _HomeViewState extends State<HomeView> {
     );
     if (!confirmed || !mounted) return;
 
+    // 初回のみ・1日1回の項目に回答済みかを確認する
+    setState(() => _isLoading = true);
+    SubjectStatus status;
+    try {
+      status = await SubjectStatus.fetch(AppPrefs.subjectId);
+    } catch (e) {
+      debugPrint('SubjectStatus fetch error: $e');
+      // 取得できないときは聞き漏れを防ぐため全項目を聞く
+      status = const SubjectStatus(
+          profileCompleted: false, lastDailySurveyDate: null);
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+    if (!mounted) return;
+
     final newSession = SessionContext.newSession(subjectId: AppPrefs.subjectId);
-    final vm = QuestionnaireViewModel(session: newSession);
+    final vm = QuestionnaireViewModel(
+      session: newSession,
+      needsProfile: status.needsProfile,
+      needsDaily: status.needsDaily,
+    );
     // セッション情報を永続化
+    AppPrefs.sessionNeedsProfile = vm.needsProfile;
+    AppPrefs.sessionNeedsDaily = vm.needsDaily;
     AppPrefs.sessionId = newSession.sessionId;
     AppPrefs.sessionStartedAt =
         newSession.startedAt.millisecondsSinceEpoch / 1000.0;
@@ -154,13 +177,19 @@ class _HomeViewState extends State<HomeView> {
                 child: SizedBox(
                   width: double.infinity,
                   child: FilledButton(
-                    onPressed: _startExperiment,
+                    onPressed: _isLoading ? null : _startExperiment,
                     style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 16),
                     ),
-                    child: const Text('実験開始',
-                        style: TextStyle(
-                            fontSize: 18, fontWeight: FontWeight.bold)),
+                    child: _isLoading
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('実験開始',
+                            style: TextStyle(
+                                fontSize: 18, fontWeight: FontWeight.bold)),
                   ),
                 ),
               ),

@@ -19,11 +19,19 @@ class AfterBreakSurveyView extends StatefulWidget {
 
 class _AfterBreakSurveyViewState extends State<AfterBreakSurveyView> {
   String _activity = '';
-  int _recovery = 3;
+  int? _recovery;
   String _breakDuration = '';
   bool _isSending = false;
 
   Future<void> _submit() async {
+    if (_recovery == null) {
+      await showOkDialog(
+        context,
+        title: '入力に不足があります',
+        message: '回復度合いを選択してください。',
+      );
+      return;
+    }
     setState(() => _isSending = true);
     try {
       widget.vm.activity = _activity;
@@ -36,8 +44,8 @@ class _AfterBreakSurveyViewState extends State<AfterBreakSurveyView> {
       if (!mounted) return;
       setState(() => _isSending = false);
 
-      // 作業開始時刻を保存、休憩タイマーをリセット
-      AppPrefs.workStartedAt = DateTime.now().millisecondsSinceEpoch / 1000.0;
+      // 作業開始時刻は作業画面のカウントダウン後に決める。休憩タイマーをリセット
+      AppPrefs.workStartedAt = 0;
       AppPrefs.breakStartedAt = 0;
       AppPrefs.currentScreen = AppScreen.displayRecord.rawValue;
       Navigator.of(context).push(
