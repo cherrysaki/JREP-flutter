@@ -19,15 +19,14 @@ class _FreeAnswerSurveyViewState extends State<FreeAnswerSurveyView> {
   bool _isSending = false;
 
   bool get _isInputValid =>
-      vm.free.distractionFactors.trim().isNotEmpty &&
-      vm.free.effectiveBreakStyle.trim().isNotEmpty;
+      vm.free.distraction.isNotEmpty && vm.free.breakStyle.isNotEmpty;
 
   Future<void> _onSubmit() async {
     if (!_isInputValid) {
       await showOkDialog(
         context,
         title: '入力に不足があります',
-        message: '2つの質問に回答してください。',
+        message: '2つの質問でそれぞれ1つ以上選んでください。',
       );
       return;
     }
@@ -45,36 +44,6 @@ class _FreeAnswerSurveyViewState extends State<FreeAnswerSurveyView> {
     if (mounted) setState(() => _isSending = false);
   }
 
-  Widget _answerField({
-    required String question,
-    required String hint,
-    required String initialValue,
-    required ValueChanged<String> onChanged,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(question,
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-        const SizedBox(height: 8),
-        TextFormField(
-          initialValue: initialValue,
-          autocorrect: false,
-          minLines: 5,
-          maxLines: 10,
-          decoration: InputDecoration(
-            hintText: hint,
-            border: const OutlineInputBorder(),
-          ),
-          onChanged: (v) {
-            onChanged(v);
-            setState(() {});
-          },
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -88,24 +57,29 @@ class _FreeAnswerSurveyViewState extends State<FreeAnswerSurveyView> {
         body: ListView(
           children: [
             FormSection(
-              header: '自由記述アンケート（1日1回）',
+              header: '集中と休憩について',
               children: [
-                _answerField(
-                  question: '現在の集中を妨げる要因があれば教えてください。',
-                  hint: '例：周囲の騒音、スマートフォン通知、睡眠不足 など',
-                  initialValue: vm.free.distractionFactors,
-                  onChanged: (v) => vm.free.distractionFactors = v,
+                MultiChoiceChips(
+                  title: '今、集中を妨げていそうなもの',
+                  options: SurveyOptions.distraction,
+                  selected: vm.free.distraction,
+                  exclusive: '特になし',
+                  onChanged: (v) => setState(() => vm.free.distraction = v),
+                  otherText: vm.free.distractionOther,
+                  onOtherChanged: (v) => vm.free.distractionOther = v,
                 ),
-                _answerField(
-                  question: 'どのような休憩の取り方が最も効果的だと感じますか?',
-                  hint: '例：短い頻繁な休憩、散歩、ストレッチ、目を閉じる、ポモドーロ など',
-                  initialValue: vm.free.effectiveBreakStyle,
-                  onChanged: (v) => vm.free.effectiveBreakStyle = v,
+                MultiChoiceChips(
+                  title: '効果があると感じる休憩の取り方',
+                  options: SurveyOptions.breakStyle,
+                  selected: vm.free.breakStyle,
+                  onChanged: (v) => setState(() => vm.free.breakStyle = v),
+                  otherText: vm.free.breakStyleOther,
+                  onOtherChanged: (v) => vm.free.breakStyleOther = v,
                 ),
               ],
             ),
             FormSection(
-              footer: _isInputValid ? null : const Text('両方の設問に回答してください。'),
+              footer: _isInputValid ? null : const Text('両方の設問でそれぞれ1つ以上選んでください。'),
               children: [
                 FilledButton(
                   onPressed: _isSending ? null : _onSubmit,

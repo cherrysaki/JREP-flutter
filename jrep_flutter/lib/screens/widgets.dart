@@ -150,6 +150,177 @@ class RatingRow extends StatelessWidget {
   }
 }
 
+/// 設問の見出し（太字）＋補足
+class QuestionTitle extends StatelessWidget {
+  final String title;
+  final String? note;
+  const QuestionTitle(this.title, {super.key, this.note});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Text.rich(TextSpan(children: [
+        TextSpan(text: title, style: const TextStyle(fontWeight: FontWeight.w600)),
+        if (note != null)
+          TextSpan(
+            text: '  $note',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant),
+          ),
+      ])),
+    );
+  }
+}
+
+/// 左に設問、右にプルダウン（未選択のときは「選択してください」）
+class DropdownRow<T> extends StatelessWidget {
+  final String title;
+  final T? value;
+  final List<T> options;
+  final String Function(T) labelOf;
+  final ValueChanged<T?> onChanged;
+
+  const DropdownRow({
+    super.key,
+    required this.title,
+    required this.value,
+    required this.options,
+    required this.labelOf,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(child: Text(title)),
+        DropdownButton<T>(
+          value: value,
+          hint: const Text('選択してください'),
+          menuMaxHeight: 360,
+          items: [
+            for (final o in options)
+              DropdownMenuItem<T>(value: o, child: Text(labelOf(o))),
+          ],
+          onChanged: onChanged,
+        ),
+      ],
+    );
+  }
+}
+
+/// ボタンから1つ選ぶ
+class SingleChoiceChips extends StatelessWidget {
+  final String title;
+  final String? note;
+  final List<String> options;
+  final String? value;
+  final ValueChanged<String> onChanged;
+
+  const SingleChoiceChips({
+    super.key,
+    required this.title,
+    this.note,
+    required this.options,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        QuestionTitle(title, note: note),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final o in options)
+              ChoiceChip(
+                label: Text(o),
+                selected: value == o,
+                onSelected: (_) => onChanged(o),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// ボタンから複数選ぶ。「その他」を選ぶと短い記入欄が出る。
+/// [exclusive]（「なし」「特になし」など）を選ぶと他の選択は外れる。
+class MultiChoiceChips extends StatelessWidget {
+  final String title;
+  final String? note;
+  final List<String> options;
+  final Set<String> selected;
+  final ValueChanged<Set<String>> onChanged;
+  final String? exclusive;
+  final String otherLabel;
+  final String otherText;
+  final ValueChanged<String>? onOtherChanged;
+
+  const MultiChoiceChips({
+    super.key,
+    required this.title,
+    this.note = '（複数選択可）',
+    required this.options,
+    required this.selected,
+    required this.onChanged,
+    this.exclusive,
+    this.otherLabel = 'その他',
+    this.otherText = '',
+    this.onOtherChanged,
+  });
+
+  void _toggle(String o, bool on) {
+    final next = {...selected};
+    if (on) {
+      if (o == exclusive) {
+        next.clear();
+      } else if (exclusive != null) {
+        next.remove(exclusive);
+      }
+      next.add(o);
+    } else {
+      next.remove(o);
+    }
+    onChanged(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final showOther = onOtherChanged != null && selected.contains(otherLabel);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        QuestionTitle(title, note: note),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final o in options)
+              FilterChip(
+                label: Text(o),
+                selected: selected.contains(o),
+                onSelected: (on) => _toggle(o, on),
+              ),
+          ],
+        ),
+        if (showOther)
+          TextFormField(
+            initialValue: otherText,
+            decoration: const InputDecoration(labelText: 'その他の内容（短く）'),
+            onChanged: onOtherChanged,
+          ),
+      ],
+    );
+  }
+}
+
 /// 背景グラデーション（HomeView などの LinearGradient 相当）
 class GradientBackground extends StatelessWidget {
   final Widget child;

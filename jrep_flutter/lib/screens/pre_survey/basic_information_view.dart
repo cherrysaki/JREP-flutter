@@ -21,9 +21,9 @@ class _BasicInformationViewState extends State<BasicInformationView> {
 
   bool _isSending = false;
 
-  // 必須チェック（初回：年齢、1日1回：睡眠の質）
+  // 必須チェック（年齢・睡眠の質。聞いていない項目は対象外）
   bool get _isInputValid =>
-      (!vm.needsProfile || vm.basic.age.trim().isNotEmpty) &&
+      (!vm.needsProfile || vm.basic.ageYears != null) &&
       (!vm.needsDaily || vm.basic.sleepQuality != null);
 
   String get _requiredMessage => [
@@ -36,7 +36,15 @@ class _BasicInformationViewState extends State<BasicInformationView> {
       await showOkDialog(
         context,
         title: '入力に不足があります',
-        message: '$_requiredMessageを入力してください。',
+        message: '$_requiredMessageを選択してください。',
+      );
+      return;
+    }
+    if (vm.needsDaily) {
+      // 続きのページ（心身の状態・集中と休憩）へ。送信は最後のページで行う。
+      AppPrefs.currentScreen = AppScreen.mentalSurvey.rawValue;
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => MentalPreSurveyView(vm: vm)),
       );
       return;
     }
@@ -48,16 +56,6 @@ class _BasicInformationViewState extends State<BasicInformationView> {
       destructive: true,
     );
     if (!confirmed || !mounted) return;
-
-    if (vm.needsDaily) {
-      // 1日1回の項目（心身の状態・自由記述）へ
-      AppPrefs.currentScreen = AppScreen.mentalSurvey.rawValue;
-      Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => MentalPreSurveyView(vm: vm)),
-      );
-      return;
-    }
-    // 今日は回答済み → このまま送信して作業へ
     setState(() => _isSending = true);
     await submitQuestionnaireAndStartWork(context, vm);
     if (mounted) setState(() => _isSending = false);
@@ -71,30 +69,62 @@ class _BasicInformationViewState extends State<BasicInformationView> {
     );
   }
 
-  Widget _textField({
-    required String hint,
-    required String initialValue,
-    required ValueChanged<String> onChanged,
-    int maxLines = 1,
+  void _set(VoidCallback f) => setState(f);
+
+  /// あり/なし ＋「ありの場合の内容（任意）」
+  Widget _yesNoDetail({
+    required String title,
+    required bool? value,
+    required ValueChanged<bool> onChanged,
+    required String detail,
+    required ValueChanged<String> onDetail,
+    required String detailHint,
   }) {
-    return TextFormField(
-      initialValue: initialValue,
-      autocorrect: false,
-      maxLines: maxLines,
-      minLines: 1,
-      decoration: InputDecoration(
-        labelText: hint,
-        border: InputBorder.none,
-      ),
-      onChanged: (v) {
-        onChanged(v);
-        setState(() {});
-      },
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SingleChoiceChips(
+          title: title,
+          options: const ['なし', 'あり'],
+          value: value == null ? null : (value ? 'あり' : 'なし'),
+          onChanged: (v) => _set(() => onChanged(v == 'あり')),
+        ),
+        if (value == true)
+          TextFormField(
+            initialValue: detail,
+            decoration: InputDecoration(labelText: detailHint),
+            onChanged: onDetail,
+          ),
+      ],
+    );
+  }
+
+  Widget _mealRow(String name) {
+    final m = vm.basic.meals[name]!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SingleChoiceChips(
+          title: name,
+          options: SurveyOptions.mealStatus,
+          value: m.status,
+          onChanged: (v) => _set(() => m.status = v),
+        ),
+        if (m.status == '食べた')
+          DropdownRow<int>(
+            title: '　食べた時刻',
+            value: m.hour,
+            options: SurveyOptions.hours,
+            labelOf: (h) => '$h時頃',
+            onChanged: (h) => _set(() => m.hour = h),
+          ),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final b = vm.basic;
     return PopScope(
       canPop: false,
       child: Scaffold(
@@ -113,126 +143,163 @@ class _BasicInformationViewState extends State<BasicInformationView> {
           children: [
             if (vm.needsProfile) ...[
               FormSection(
-                header: '基本情報（初回のみ）',
+                header: '基本情報',
                 children: [
-                  _textField(
-                    hint: '年齢',
-                    initialValue: vm.basic.age,
-                    onChanged: (v) => vm.basic.age = v,
+                  DropdownRow<int>(
+                    title: '年齢',
+                    value: b.ageYears,
+                    options: SurveyOptions.ages,
+                    labelOf: (a) => '$a歳',
+                    onChanged: (a) => _set(() => b.ageYears = a),
                   ),
-                  Row(
-                    children: [
-                      const Expanded(child: Text('性別')),
-                      DropdownButton<Gender>(
-                        value: vm.basic.gender,
-                        items: [
-                          for (final g in Gender.values)
-                            DropdownMenuItem(value: g, child: Text(g.label)),
-                        ],
-                        onChanged: (g) => setState(
-                            () => vm.basic.gender = g ?? vm.basic.gender),
-                      ),
-                    ],
+                  DropdownRow<Gender>(
+                    title: '性別',
+                    value: b.gender,
+                    options: Gender.values,
+                    labelOf: (g) => g.label,
+                    onChanged: (g) => _set(() => b.gender = g ?? b.gender),
                   ),
-                  Row(
-                    children: [
-                      const Expanded(child: Text('利き手')),
-                      DropdownButton<Handedness>(
-                        value: vm.basic.handedness,
-                        items: [
-                          for (final h in Handedness.values)
-                            DropdownMenuItem(value: h, child: Text(h.label)),
-                        ],
-                        onChanged: (h) => setState(() =>
-                            vm.basic.handedness = h ?? vm.basic.handedness),
-                      ),
-                    ],
+                  DropdownRow<Handedness>(
+                    title: '利き手',
+                    value: b.handedness,
+                    options: Handedness.values,
+                    labelOf: (h) => h.label,
+                    onChanged: (h) => _set(() => b.handedness = h ?? b.handedness),
                   ),
-                  _textField(
-                    hint: '学年・所属',
-                    initialValue: vm.basic.gradeOrAffiliation,
-                    onChanged: (v) => vm.basic.gradeOrAffiliation = v,
+                  DropdownRow<String>(
+                    title: '学年・身分',
+                    value: b.grade,
+                    options: SurveyOptions.grades,
+                    labelOf: (g) => g,
+                    onChanged: (g) => _set(() => b.grade = g),
+                  ),
+                  TextFormField(
+                    initialValue: b.affiliation,
+                    decoration: const InputDecoration(
+                      labelText: '学科・研究室（任意）',
+                      hintText: '例：電気情報工学科、小川研究室',
+                      border: InputBorder.none,
+                    ),
+                    onChanged: (v) => b.affiliation = v,
                   ),
                 ],
               ),
               FormSection(
-                header: '健康状態（初回のみ）',
+                header: '健康状態',
                 children: [
-                  _textField(
-                    hint: '今治療中の疾患',
-                    initialValue: vm.basic.currentDiseases,
-                    onChanged: (v) => vm.basic.currentDiseases = v,
-                    maxLines: 3,
+                  _yesNoDetail(
+                    title: '現在治療中の病気',
+                    value: b.hasDisease,
+                    onChanged: (v) => b.hasDisease = v,
+                    detail: b.diseaseDetail,
+                    onDetail: (v) => b.diseaseDetail = v,
+                    detailHint: '病名（任意）',
                   ),
-                  _textField(
-                    hint: '服用中の薬',
-                    initialValue: vm.basic.medications,
-                    onChanged: (v) => vm.basic.medications = v,
-                    maxLines: 3,
+                  _yesNoDetail(
+                    title: '服用中の薬',
+                    value: b.takesMedication,
+                    onChanged: (v) => b.takesMedication = v,
+                    detail: b.medicationDetail,
+                    onDetail: (v) => b.medicationDetail = v,
+                    detailHint: '薬の名前（任意）',
                   ),
                 ],
               ),
               FormSection(
-                header: '生活習慣・傾向（初回のみ）',
+                header: '生活習慣',
                 children: [
-                  _textField(
-                    hint: '運動習慣（週○回、1回あたり○分 など）',
-                    initialValue: vm.basic.exerciseHabit,
-                    onChanged: (v) => vm.basic.exerciseHabit = v,
-                    maxLines: 3,
+                  DropdownRow<int>(
+                    title: '運動の頻度',
+                    value: b.exerciseDaysPerWeek,
+                    options: SurveyOptions.exerciseDays,
+                    labelOf: (d) => d == 0 ? 'していない' : '週$d回',
+                    onChanged: (d) => _set(() => b.exerciseDaysPerWeek = d),
                   ),
-                  _textField(
-                    hint: '自己申告の集中傾向（朝型/夜型/一定でない など）',
-                    initialValue: vm.basic.focusChronotype,
-                    onChanged: (v) => vm.basic.focusChronotype = v,
+                  if ((b.exerciseDaysPerWeek ?? 0) > 0)
+                    DropdownRow<String>(
+                      title: '1回あたりの時間',
+                      value: b.exerciseMinutes,
+                      options: SurveyOptions.exerciseMinutes,
+                      labelOf: (m) => m,
+                      onChanged: (m) => _set(() => b.exerciseMinutes = m),
+                    ),
+                  SingleChoiceChips(
+                    title: '集中しやすい時間帯',
+                    options: SurveyOptions.chronotypes,
+                    value: b.chronotype,
+                    onChanged: (v) => _set(() => b.chronotype = v),
                   ),
                 ],
               ),
             ],
             if (vm.needsDaily)
               FormSection(
-                header: '睡眠・飲酒（1日1回）',
+                header: '睡眠・飲酒',
                 children: [
-                  _textField(
-                    hint: '前日の睡眠時間',
-                    initialValue: vm.basic.sleepDurationYesterdayHours,
-                    onChanged: (v) => vm.basic.sleepDurationYesterdayHours = v,
+                  DropdownRow<double>(
+                    title: '昨夜の睡眠時間',
+                    value: b.sleepHours,
+                    options: SurveyOptions.sleepHours,
+                    labelOf: SurveyOptions.sleepLabel,
+                    onChanged: (h) => _set(() => b.sleepHours = h),
                   ),
                   RatingRow(
-                    title: '睡眠の質（主観）',
-                    value: vm.basic.sleepQuality,
-                    onChanged: (v) => setState(() => vm.basic.sleepQuality = v),
+                    title: '睡眠の質',
+                    value: b.sleepQuality,
+                    onChanged: (v) => _set(() => b.sleepQuality = v),
                     description: '1=非常に悪い〜5=非常に良い',
                   ),
-                  _textField(
-                    hint: '前日の飲酒の有無・量',
-                    initialValue: vm.basic.alcoholYesterday,
-                    onChanged: (v) => vm.basic.alcoholYesterday = v,
-                    maxLines: 3,
+                  SingleChoiceChips(
+                    title: '昨日の飲酒',
+                    options: SurveyOptions.alcohol,
+                    value: b.alcohol,
+                    onChanged: (v) => _set(() => b.alcohol = v),
                   ),
                 ],
               ),
             FormSection(
-              header: '食事・カフェイン（毎回）',
+              header: '今日の食事',
               children: [
-                _textField(
-                  hint: 'その日の食事と時刻',
-                  initialValue: vm.basic.mealsAndTimes,
-                  onChanged: (v) => vm.basic.mealsAndTimes = v,
-                  maxLines: 4,
+                for (final name in SurveyOptions.mealNames) _mealRow(name),
+                SingleChoiceChips(
+                  title: '間食',
+                  options: const ['なし', 'あり'],
+                  value: b.hadSnack == null ? null : (b.hadSnack! ? 'あり' : 'なし'),
+                  onChanged: (v) => _set(() => b.hadSnack = v == 'あり'),
                 ),
-                _textField(
-                  hint: 'カフェイン摂取（摂取量・時刻など）',
-                  initialValue: vm.basic.caffeineIntake,
-                  onChanged: (v) => vm.basic.caffeineIntake = v,
-                  maxLines: 3,
+              ],
+            ),
+            FormSection(
+              header: '今日のカフェイン',
+              children: [
+                DropdownRow<int>(
+                  title: 'カフェイン飲料を飲んだ量',
+                  value: b.caffeineCups,
+                  options: SurveyOptions.caffeineCups,
+                  labelOf: SurveyOptions.cupsLabel,
+                  onChanged: (c) => _set(() => b.caffeineCups = c),
                 ),
+                if ((b.caffeineCups ?? 0) > 0) ...[
+                  MultiChoiceChips(
+                    title: '種類',
+                    options: SurveyOptions.caffeineTypes,
+                    selected: b.caffeineTypes,
+                    onChanged: (s) => _set(() => b.caffeineTypes = s),
+                  ),
+                  DropdownRow<int>(
+                    title: '最後に飲んだ時刻',
+                    value: b.caffeineLastHour,
+                    options: SurveyOptions.hours,
+                    labelOf: (h) => '$h時頃',
+                    onChanged: (h) => _set(() => b.caffeineLastHour = h),
+                  ),
+                ],
               ],
             ),
             FormSection(
               footer: _isInputValid || _requiredMessage.isEmpty
                   ? null
-                  : Text('$_requiredMessageを入力してください。その他の項目は自由記述です。'),
+                  : Text('$_requiredMessageを選択してください。'),
               children: [
                 FilledButton(
                   onPressed: _isSending ? null : _onNext,

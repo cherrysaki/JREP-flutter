@@ -29,15 +29,6 @@ class _MentalPreSurveyViewState extends State<MentalPreSurveyView> {
       );
       return;
     }
-    final confirmed = await showConfirmDialog(
-      context,
-      title: '入力内容を送信しますか？',
-      message: '送信後に編集できない場合があります。内容をご確認ください。',
-      confirmLabel: '送信',
-      destructive: true,
-    );
-    if (!confirmed || !mounted) return;
-
     AppPrefs.currentScreen = AppScreen.freeSurvey.rawValue;
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => FreeAnswerSurveyView(vm: vm)),
@@ -57,7 +48,7 @@ class _MentalPreSurveyViewState extends State<MentalPreSurveyView> {
         body: ListView(
           children: [
             FormSection(
-              header: '心身の状態（1日1回）',
+              header: '今の心身の状態',
               children: [
                 RatingRow(
                   title: '現在の体調',
@@ -95,18 +86,15 @@ class _MentalPreSurveyViewState extends State<MentalPreSurveyView> {
               ],
             ),
             FormSection(
-              header: '身体的不調',
               children: [
-                TextFormField(
-                  initialValue: vm.mental.physicalDiscomfort,
-                  autocorrect: false,
-                  minLines: 1,
-                  maxLines: 4,
-                  decoration: const InputDecoration(
-                    labelText: '頭痛・肩こりなど（有無/自由記述）',
-                    border: InputBorder.none,
-                  ),
-                  onChanged: (v) => vm.mental.physicalDiscomfort = v,
+                MultiChoiceChips(
+                  title: '今ある体の不調',
+                  options: SurveyOptions.discomfort,
+                  selected: vm.mental.discomfort,
+                  exclusive: 'なし',
+                  onChanged: (v) => setState(() => vm.mental.discomfort = v),
+                  otherText: vm.mental.discomfortOther,
+                  onOtherChanged: (v) => vm.mental.discomfortOther = v,
                 ),
               ],
             ),

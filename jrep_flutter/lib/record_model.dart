@@ -158,23 +158,140 @@ class SessionContext {
 //   1日1回  … 睡眠・飲酒・心身の状態・自由記述
 //   毎回     … 食事と時刻・カフェイン
 // ---------------------------------------------------------------------------
+// 回答はプルダウン・選択ボタンで集め、スプレッドシートには従来と同じ列名の
+// 文字列（例: "週3回・30分〜1時間"）にまとめて送る。
+// ---------------------------------------------------------------------------
+
+/// 選択肢（画面に出す文言がそのまま記録される）
+class SurveyOptions {
+  static final ages = [for (var a = 15; a <= 80; a++) a];
+  static const grades = [
+    '学部1年', '学部2年', '学部3年', '学部4年',
+    '修士1年', '修士2年', '博士課程', '教職員', 'その他',
+  ];
+  static const exerciseDays = [0, 1, 2, 3, 4, 5, 6, 7];
+  static const exerciseMinutes = ['30分未満', '30分〜1時間', '1〜2時間', '2時間以上'];
+  static const chronotypes = ['朝型', '昼型', '夜型', '一定でない', 'わからない'];
+  static final sleepHours = [for (var h = 4; h <= 24; h++) h / 2]; // 2.0〜12.0
+  static const alcohol = ['飲んでいない', '少し（1杯程度）', '2〜3杯', '4杯以上'];
+  static const mealNames = ['朝食', '昼食', '夕食'];
+  static const mealStatus = ['食べた', '食べていない', 'これから'];
+  static final hours = [for (var h = 5; h <= 23; h++) h];
+  static const caffeineCups = [0, 1, 2, 3, 4];
+  static const caffeineTypes = ['コーヒー', '緑茶・紅茶', 'エナジードリンク', 'コーラなど', 'その他'];
+  static const discomfort = [
+    'なし', '頭痛', '肩こり・首こり', '腰痛', '目の疲れ・かすみ', '胃腸の不調', 'だるさ', 'その他',
+  ];
+  static const distraction = [
+    '周囲の話し声・騒音', 'スマホの通知', 'SNS・動画が気になる', '眠気・睡眠不足',
+    '空腹・満腹', '暑さ・寒さ', '疲れ', '悩み・考えごと', '特になし', 'その他',
+  ];
+  static const breakStyle = [
+    '短い休憩をこまめに', '長めの休憩をまとめて', '散歩・軽い運動', 'ストレッチ',
+    '目を閉じる・仮眠', '飲み物・おやつ', 'スマホを見る', '人と話す', 'その他',
+  ];
+
+  static String sleepLabel(double h) =>
+      h <= 2 ? '2時間以下' : h >= 12 ? '12時間以上' : '${_num(h)}時間';
+  static String cupsLabel(int c) => c == 0 ? '飲んでいない' : c >= 4 ? '4杯以上' : '$c杯';
+  static String _num(double v) =>
+      v == v.roundToDouble() ? v.toInt().toString() : v.toString();
+}
+
+/// 複数選択の回答を「頭痛、その他（○○）」の形にする
+String joinChoices(Iterable<String> options, Set<String> selected, String otherText) {
+  return [
+    for (final o in options)
+      if (selected.contains(o))
+        (o == 'その他' && otherText.trim().isNotEmpty) ? 'その他（${otherText.trim()}）' : o,
+  ].join('、');
+}
+
+class MealEntry {
+  String? status; // 食べた / 食べていない / これから
+  int? hour;
+}
+
 class BasicInformation {
-  // 初回のみ
-  String age = '';
+  // 初めての被験者だけに聞く
+  int? ageYears;
   Gender gender = Gender.noAnswer;
   Handedness handedness = Handedness.right;
-  String gradeOrAffiliation = '';
-  String currentDiseases = '';
-  String medications = '';
-  String exerciseHabit = '';
-  String focusChronotype = '';
-  // 1日1回
-  String sleepDurationYesterdayHours = '';
+  String? grade;
+  String affiliation = ''; // 学科・研究室（任意）
+  bool? hasDisease;
+  String diseaseDetail = '';
+  bool? takesMedication;
+  String medicationDetail = '';
+  int? exerciseDaysPerWeek;
+  String? exerciseMinutes;
+  String? chronotype;
+  // その日の最初の回だけ聞く
+  double? sleepHours;
   int? sleepQuality;
-  String alcoholYesterday = '';
-  // 毎回
-  String mealsAndTimes = '';
-  String caffeineIntake = '';
+  String? alcohol;
+  // 毎回聞く
+  final Map<String, MealEntry> meals = {
+    for (final m in SurveyOptions.mealNames) m: MealEntry(),
+  };
+  bool? hadSnack;
+  int? caffeineCups;
+  Set<String> caffeineTypes = {};
+  int? caffeineLastHour;
+
+  // ---- スプレッドシート・Firestore に送る値（列名は従来どおり） ----
+  String get age => ageYears?.toString() ?? '';
+
+  String get gradeOrAffiliation =>
+      [grade ?? '', affiliation.trim()].where((s) => s.isNotEmpty).join(' / ');
+
+  static String _yesNo(bool? v, String detail) => v == null
+      ? ''
+      : !v
+          ? 'なし'
+          : detail.trim().isEmpty
+              ? 'あり'
+              : 'あり（${detail.trim()}）';
+  String get currentDiseases => _yesNo(hasDisease, diseaseDetail);
+  String get medications => _yesNo(takesMedication, medicationDetail);
+
+  String get exerciseHabit {
+    final d = exerciseDaysPerWeek;
+    if (d == null) return '';
+    if (d == 0) return 'なし';
+    return exerciseMinutes == null ? '週$d回' : '週$d回・$exerciseMinutes';
+  }
+
+  String get focusChronotype => chronotype ?? '';
+
+  String get sleepDurationYesterdayHours =>
+      sleepHours == null ? '' : SurveyOptions._num(sleepHours!);
+
+  String get alcoholYesterday => alcohol ?? '';
+
+  String get mealsAndTimes {
+    final parts = <String>[];
+    meals.forEach((name, m) {
+      if (m.status == null) return;
+      parts.add(m.status == '食べた'
+          ? (m.hour == null ? '$name 食べた' : '$name ${m.hour}時頃')
+          : '$name ${m.status}');
+    });
+    if (hadSnack != null) parts.add('間食 ${hadSnack! ? 'あり' : 'なし'}');
+    return parts.join(' / ');
+  }
+
+  String get caffeineIntake {
+    final c = caffeineCups;
+    if (c == null) return '';
+    if (c == 0) return 'なし';
+    final types = joinChoices(SurveyOptions.caffeineTypes, caffeineTypes, '');
+    return [
+      SurveyOptions.cupsLabel(c),
+      if (types.isNotEmpty) '（$types）',
+      if (caffeineLastHour != null) ' 最後は$caffeineLastHour時頃',
+    ].join();
+  }
 }
 
 class MentalStateSurvey {
@@ -183,7 +300,11 @@ class MentalStateSurvey {
   int? stressLevel;
   int? fatigueAwareness;
   int? eyeStrain;
-  String physicalDiscomfort = '';
+  Set<String> discomfort = {};
+  String discomfortOther = '';
+
+  String get physicalDiscomfort =>
+      joinChoices(SurveyOptions.discomfort, discomfort, discomfortOther);
 
   bool get isComplete => [
         physicalCondition,
@@ -195,8 +316,15 @@ class MentalStateSurvey {
 }
 
 class FreeAnswerSurvey {
-  String distractionFactors = '';
-  String effectiveBreakStyle = '';
+  Set<String> distraction = {};
+  String distractionOther = '';
+  Set<String> breakStyle = {};
+  String breakStyleOther = '';
+
+  String get distractionFactors =>
+      joinChoices(SurveyOptions.distraction, distraction, distractionOther);
+  String get effectiveBreakStyle =>
+      joinChoices(SurveyOptions.breakStyle, breakStyle, breakStyleOther);
 }
 
 // ---------------------------------------------------------------------------

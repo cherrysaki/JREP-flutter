@@ -48,6 +48,56 @@
 
 Python 版で良い判定ができたら、同じ変更を `concentration.js` に入れて再デプロイすると Web 版にも反映されます。
 
+## どこを変えると何が変わるか
+
+パスはリポジトリ直下から。Web アプリ（`jrep_flutter/`）を変えたら、最後にデプロイすると本番に反映されます。
+
+### 集中度の判定
+
+| 変えたいこと | ファイル | どこを |
+|---|---|---|
+| 集中と判定する基準点（いまは 60 点） | `python/jrep_monitor/concentration.py`<br>`jrep_flutter/web/monitor/concentration.js` | `FOCUS_THRESHOLD` |
+| 頭の向き・視線・眠気などをどれだけ重く見るか | 同上 | 冒頭の `○○_LIMIT`（小さいほど厳しい）と `○○_WEIGHT`（大きいほど重視） |
+| 減点の計算そのもの・新しいルール | 同上 | `compute_concentration_score` / `judge_focused`（JS は `computeConcentrationScore` / `judgeFocused`） |
+| 判定に使う生データを増やす | `python/jrep_monitor/features.py` で計算 → `concentration.py` の `FocusFeatures` に追加 → `app.py` で値を渡す | 詳しくは [python/README.md](python/README.md) |
+| 瞬きを数える時間幅・眠気や離席の判定秒数・通知のタイミング | Python: `python/jrep_monitor/config.py`<br>Web: `jrep_flutter/web/monitor/monitor.js` の冒頭 | `BLINK_WINDOW_SEC`、`ABSENCE_THRESHOLD_SEC`、`NOT_FOCUSED_NOTIFY_DELAY_SEC` など |
+
+Python 版と Web 版は同じ式なので、片方を変えたらもう片方も同じように変えると判定がそろいます。
+
+### 実験の流れ（Web アプリ）
+
+| 変えたいこと | ファイル | どこを |
+|---|---|---|
+| 作業時間（いまは 90 分で自動終了） | `jrep_flutter/lib/screens/display_record_view.dart` | `_maxWorkSeconds`（秒） |
+| 計測開始前のカウントダウン（10 秒） | 同上 | `_countdownSec` |
+| 休憩時間（最大 20 分） | `jrep_flutter/lib/screens/break_view.dart` | `_maxBreakSeconds`（秒） |
+| 作業 → 休憩 → 作業 の回数（いまは作業 2 回） | `jrep_flutter/lib/screens/after_work_survey_view.dart` | `if (sendCount == 1)`（作業後アンケートの何回目で終了するか） |
+| 途中で閉じたときに続きから再開する／最初に戻す境目 | `jrep_flutter/lib/app_prefs.dart` | `_maxSessionSeconds`、`_graceSeconds` |
+
+作業時間・休憩時間を変えたら、`app_prefs.dart` の `_maxWorkSeconds`・`_maxBreakSeconds` も同じ値にしてください。
+
+### 事前アンケート
+
+| 変えたいこと | ファイル | どこを |
+|---|---|---|
+| 選択肢（年齢の範囲、学年、不調の種類 など） | `jrep_flutter/lib/record_model.dart` | `SurveyOptions` |
+| スプレッドシートに入る文字列の形（例「週3回・30分〜1時間」） | 同上 | `BasicInformation` などの `get` で始まる部分 |
+| 設問の文言・並び・プルダウンか選択ボタンか | `jrep_flutter/lib/screens/pre_survey/` の各画面 | `build` の中 |
+| 必須にする設問 | 同上 | `_isInputValid` |
+| どの設問を初めての人だけ／その日の最初だけに聞くか | `jrep_flutter/lib/screens/pre_survey/basic_information_view.dart` | `if (vm.needsProfile)`（初めての人）・`if (vm.needsDaily)`（その日の最初）で囲まれた部分 |
+
+聞くかどうかは、被験者 ID ごとの回答記録（Firestore の `subjects`）から自動で決まります。
+
+### データの送り先
+
+| データ | 保存先 | 送り先を変える場所 |
+|---|---|---|
+| 事前・作業後・休憩後アンケート | スプレッドシート「JREP」の `PreSurvey` / `AfterWorkSurvey` / `AfterBreakSurvey` タブ、Firestore の同名コレクション | `jrep_flutter/lib/monitor/camera_monitor.dart` の `kGasUrl` |
+| 計測中の集中判定・顔・心拍（60 秒ごと） | スプレッドシートの `FocusStatus` / `Face` / `Vitals` タブ | Web: 同上 ／ Python: `python/jrep_monitor/config.py` の `GAS_URL` |
+| Python 版の生データ | 手元の `python/logs/features_*.csv` | `python/jrep_monitor/config.py` の `LOG_DIR` |
+
+スプレッドシートの列名は、アプリが送る項目名（`record_model.dart` の `postToGas({...})` のキー）と同じです。
+
 ## デプロイ（Web アプリ）
 
 ```bash
