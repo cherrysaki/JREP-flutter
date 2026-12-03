@@ -15,6 +15,7 @@ extension type _JrepMonitor._(JSObject _) implements JSObject {
   external JSPromise<JSBoolean> start(_StartOptions opts);
   external JSPromise<JSAny?> stop();
   external JSPromise<JSBoolean> preload();
+  external void setMinimal(bool on);
 }
 
 extension type _StartOptions._(JSObject _) implements JSObject {
@@ -24,6 +25,7 @@ extension type _StartOptions._(JSObject _) implements JSObject {
     int countdownSec,
     JSFunction onMeasureStart,
     JSFunction onFocusStatus,
+    JSFunction onCalibrated,
   });
 }
 
@@ -62,21 +64,30 @@ class CameraMonitor {
     required String subjectId,
     int countdownSec = 0,
     MeasureStartCallback? onMeasureStart,
+    CalibratedCallback? onCalibrated,
     required FocusStatusCallback onFocusStatus,
   }) async {
     final m = await _ready();
     final result = await m
-        .start(_StartOptions(
-          subjectId: subjectId,
-          gasUrl: kGasUrl,
-          countdownSec: countdownSec,
-          onMeasureStart: (() => onMeasureStart?.call()).toJS,
-          onFocusStatus: ((bool isFocused, bool isFinal) =>
-              onFocusStatus(isFocused, isFinal)).toJS,
-        ))
+        .start(
+          _StartOptions(
+            subjectId: subjectId,
+            gasUrl: kGasUrl,
+            countdownSec: countdownSec,
+            onMeasureStart: (() => onMeasureStart?.call()).toJS,
+            onFocusStatus: ((bool isFocused, bool isFinal) => onFocusStatus(
+              isFocused,
+              isFinal,
+            )).toJS,
+            onCalibrated: (() => onCalibrated?.call()).toJS,
+          ),
+        )
         .toDart;
     return result.toDart;
   }
+
+  /// true で映像と数値を隠す（計測は続ける）
+  static void setMinimal(bool on) => _jrepMonitor?.setMinimal(on);
 
   static Future<void> stop() async {
     final m = _jrepMonitor;

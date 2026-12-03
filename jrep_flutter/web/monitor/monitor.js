@@ -365,6 +365,12 @@ const STYLE = `
   font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;color:#222;
   -webkit-overflow-scrolling:touch}
 .jm-root *{box-sizing:border-box}
+.jm-root.minimal{visibility:hidden}
+/* 作業アプリ用：数値は出さず、カメラ映像だけを画面中央に出す */
+.jm-root.camonly .jm-right,.jm-root.camonly .jm-tip,.jm-root.camonly .jm-status{display:none}
+.jm-root.camonly .jm-wrap{height:100%;justify-content:center;align-items:center}
+.jm-root.camonly .jm-left{flex:0 1 auto;width:min(100%,calc((100cqh - 24px) * 4 / 3))}
+.jm-root.camonly .jm-video{max-height:none}
 .jm-wrap{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}
 .jm-left{flex:1 1 320px;min-width:0}
 .jm-right{flex:1 1 280px;min-width:0;display:flex;flex-direction:column;gap:8px}
@@ -533,15 +539,15 @@ class FocusMonitor {
     this._refreshNotifyBtn();
 
     const tip = el('div', {
-      class: 'jm-small',
+      class: 'jm-small jm-tip',
       text:
         'このページ（タブ）は開いたままにしてください。PCで作業するときは、このウィンドウを閉じたり最小化したりせず、作業用のアプリや別ウィンドウを横に並べてください。',
     });
 
-    this.root = el('div', { class: 'jm-root' }, [
+    this.root = el('div', { class: 'jm-root camonly' }, [
       el('div', { class: 'jm-wrap' }, [
-        el('div', { class: 'jm-left' }, [this.banner, this.videoBox, this.statusEl, tip]),
-        el('div', { class: 'jm-right' }, [this.focusEl, grid, raw, vpg, this.notifyBtn]),
+        el('div', { class: 'jm-left' }, [this.banner, this.videoBox, this.statusEl, tip, this.notifyBtn]),
+        el('div', { class: 'jm-right' }, [this.focusEl, grid, raw, vpg]),
       ]),
     ]);
   }
@@ -553,6 +559,13 @@ class FocusMonitor {
 
   mount(container) {
     container.appendChild(this.root);
+  }
+
+  // 作業に集中できるよう、計測を続けたまま映像と数値を隠す
+  setMinimal(on) {
+    this.root.classList.toggle('minimal', !!on);
+    // 隠している間は、上に重ねた Flutter のボタンにクリックが届くようにする
+    if (this.root.parentElement) this.root.parentElement.style.pointerEvents = on ? 'none' : '';
   }
 
   _showCenter(message, buttonLabel, onClick) {
@@ -668,6 +681,7 @@ class FocusMonitor {
   async start(opts) {
     if (this.running) await this.stop({ sendFinal: true });
     this.opts = opts || {};
+    this.setMinimal(false);
     this.subjectId = (this.opts.subjectId || '').trim() || 'unknown';
     this.banner.textContent = '';
     this._setStatus('準備中…');
@@ -704,6 +718,7 @@ class FocusMonitor {
       if (!ok) return false; // カウントダウン中に停止された
     }
     this._resetState();
+    this._calibNotified = false;
     this.running = true;
     this.calibBtn.disabled = false;
     this.calibBtn.textContent = '🎯 VPG校正';
@@ -1311,6 +1326,14 @@ class FocusMonitor {
 
     if (calibReady) {
       if (this.statusEl.textContent.startsWith('瞬き校正中')) this._setStatus('計測中...');
+      if (!this._calibNotified) {
+        this._calibNotified = true;
+        try {
+          if (this.opts && typeof this.opts.onCalibrated === 'function') this.opts.onCalibrated();
+        } catch (e) {
+          console.warn(e);
+        }
+      }
     } else {
       this._setStatus('瞬き校正中...');
     }
@@ -1472,6 +1495,7 @@ window.JrepMonitor = {
   start: (opts) => monitor.start(opts),
   stop: () => monitor.stop({ sendFinal: true }),
   calibrateVpg: (sbp, dbp) => monitor.calibrateVpg(sbp, dbp),
+  setMinimal: (on) => monitor.setMinimal(on),
   // モデルを先読みしてカメラ起動を速くする
   preload: () => monitor._loadLandmarker().then(() => true, () => false),
 };

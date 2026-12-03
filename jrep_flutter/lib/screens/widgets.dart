@@ -1,12 +1,41 @@
 import 'package:flutter/material.dart';
 
+/// 必須の設問に付ける赤い ＊（Google フォームと同じ）
+const requiredMarkSpan = TextSpan(
+  text: ' *',
+  style: TextStyle(color: Color(0xFFD93025), fontWeight: FontWeight.bold),
+);
+
+/// 設問名。required のときは後ろに赤い ＊ を付ける
+Text questionLabel(String text, {bool required = false, TextStyle? style}) =>
+    Text.rich(
+      TextSpan(
+        style: style,
+        children: [
+          TextSpan(text: text),
+          if (required) requiredMarkSpan,
+        ],
+      ),
+    );
+
 /// SwiftUI の Form Section 風のグループ表示
 class FormSection extends StatelessWidget {
   final String? header;
+
+  /// 見出しの右に小さく添える補足（例：「自動入力」）
+  final String? headerNote;
+  final bool required;
   final Widget? footer;
   final List<Widget> children;
 
-  const FormSection({super.key, this.header, this.footer, required this.children});
+  const FormSection({
+    super.key,
+    this.header,
+    this.headerNote,
+    this.required = false,
+    this.footer,
+    required this.children,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -18,11 +47,24 @@ class FormSection extends StatelessWidget {
           if (header != null)
             Padding(
               padding: const EdgeInsets.only(left: 8, bottom: 6),
-              child: Text(
-                header!,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+              child: Text.rich(
+                TextSpan(
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                  children: [
+                    TextSpan(text: header!),
+                    if (required) requiredMarkSpan,
+                    if (headerNote != null)
+                      TextSpan(
+                        text: '　$headerNote',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           Card(
@@ -48,8 +90,8 @@ class FormSection extends StatelessWidget {
               padding: const EdgeInsets.only(left: 8, top: 6),
               child: DefaultTextStyle(
                 style: Theme.of(context).textTheme.bodySmall!.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
                 child: footer!,
               ),
             ),
@@ -109,6 +151,7 @@ class RatingRow extends StatelessWidget {
   final ValueChanged<int> onChanged;
   final String description;
   final String Function(int)? labelBuilder;
+  final bool required;
 
   const RatingRow({
     super.key,
@@ -117,6 +160,7 @@ class RatingRow extends StatelessWidget {
     required this.onChanged,
     required this.description,
     this.labelBuilder,
+    this.required = false,
   });
 
   @override
@@ -127,7 +171,7 @@ class RatingRow extends StatelessWidget {
       children: [
         Row(
           children: [
-            Expanded(child: Text(title)),
+            Expanded(child: questionLabel(title, required: required)),
             Text(
               value == null ? '未選択' : '$value / 5',
               style: TextStyle(color: secondary, fontFeatures: const []),
@@ -143,7 +187,9 @@ class RatingRow extends StatelessWidget {
         const SizedBox(height: 4),
         Text(
           description,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: secondary),
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: secondary),
         ),
       ],
     );
@@ -154,21 +200,36 @@ class RatingRow extends StatelessWidget {
 class QuestionTitle extends StatelessWidget {
   final String title;
   final String? note;
-  const QuestionTitle(this.title, {super.key, this.note});
+  final bool required;
+  const QuestionTitle(
+    this.title, {
+    super.key,
+    this.note,
+    this.required = false,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
-      child: Text.rich(TextSpan(children: [
-        TextSpan(text: title, style: const TextStyle(fontWeight: FontWeight.w600)),
-        if (note != null)
-          TextSpan(
-            text: '  $note',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant),
-          ),
-      ])),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: title,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            if (required) requiredMarkSpan,
+            if (note != null)
+              TextSpan(
+                text: '  $note',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -180,6 +241,7 @@ class DropdownRow<T> extends StatelessWidget {
   final List<T> options;
   final String Function(T) labelOf;
   final ValueChanged<T?> onChanged;
+  final bool required;
 
   const DropdownRow({
     super.key,
@@ -188,13 +250,14 @@ class DropdownRow<T> extends StatelessWidget {
     required this.options,
     required this.labelOf,
     required this.onChanged,
+    this.required = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Expanded(child: Text(title)),
+        Expanded(child: questionLabel(title, required: required)),
         DropdownButton<T>(
           value: value,
           hint: const Text('選択してください'),
@@ -217,6 +280,7 @@ class SingleChoiceChips extends StatelessWidget {
   final List<String> options;
   final String? value;
   final ValueChanged<String> onChanged;
+  final bool required;
 
   const SingleChoiceChips({
     super.key,
@@ -225,6 +289,7 @@ class SingleChoiceChips extends StatelessWidget {
     required this.options,
     required this.value,
     required this.onChanged,
+    this.required = false,
   });
 
   @override
@@ -232,7 +297,7 @@ class SingleChoiceChips extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        QuestionTitle(title, note: note),
+        QuestionTitle(title, note: note, required: required),
         Wrap(
           spacing: 8,
           runSpacing: 4,

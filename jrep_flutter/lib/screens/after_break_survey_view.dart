@@ -10,8 +10,11 @@ import 'widgets.dart';
 class AfterBreakSurveyView extends StatefulWidget {
   final AfterBreakSurveyViewModel vm;
   final SessionContext session;
-  const AfterBreakSurveyView(
-      {super.key, required this.vm, required this.session});
+  const AfterBreakSurveyView({
+    super.key,
+    required this.vm,
+    required this.session,
+  });
 
   @override
   State<AfterBreakSurveyView> createState() => _AfterBreakSurveyViewState();
@@ -21,14 +24,33 @@ class _AfterBreakSurveyViewState extends State<AfterBreakSurveyView> {
   String _activity = '';
   int? _recovery;
   String _breakDuration = '';
+  int? _measuredSec;
   bool _isSending = false;
 
+  @override
+  void initState() {
+    super.initState();
+    // 休憩画面で計った時間を自動で入れる（必要なら書き換えられる）
+    _measuredSec = AppPrefs.breakDurationSec;
+    final sec = _measuredSec;
+    if (sec != null) {
+      final m = sec ~/ 60;
+      final s = sec % 60;
+      _breakDuration = s == 0 ? '$m分' : '$m分$s秒';
+    }
+  }
+
   Future<void> _submit() async {
-    if (_recovery == null) {
+    final missing = [
+      if (_activity.trim().isEmpty) '休憩時に何をしていたか',
+      if (_recovery == null) '回復度合い',
+      if (_breakDuration.trim().isEmpty) '休憩時間',
+    ];
+    if (missing.isNotEmpty) {
       await showOkDialog(
         context,
         title: '入力に不足があります',
-        message: '回復度合いを選択してください。',
+        message: '${missing.join('・')}を入力してください。',
       );
       return;
     }
@@ -47,6 +69,7 @@ class _AfterBreakSurveyViewState extends State<AfterBreakSurveyView> {
       // 作業開始時刻は作業画面のカウントダウン後に決める。休憩タイマーをリセット
       AppPrefs.workStartedAt = 0;
       AppPrefs.breakStartedAt = 0;
+      AppPrefs.breakEndedAt = 0;
       AppPrefs.currentScreen = AppScreen.displayRecord.rawValue;
       Navigator.of(context).push(
         MaterialPageRoute(
@@ -75,6 +98,7 @@ class _AfterBreakSurveyViewState extends State<AfterBreakSurveyView> {
           children: [
             FormSection(
               header: '休憩時に何をしていましたか?',
+              required: true,
               children: [
                 TextFormField(
                   initialValue: _activity,
@@ -88,16 +112,20 @@ class _AfterBreakSurveyViewState extends State<AfterBreakSurveyView> {
               ],
             ),
             FormSection(
-              header: '回復度合い (5 段階評価)',
               children: [
-                SegmentedRating(
+                RatingRow(
+                  title: '回復度合い',
+                  required: true,
                   value: _recovery,
                   onChanged: (v) => setState(() => _recovery = v),
+                  description: '1=全く回復しなかった　5=とても回復した',
                 ),
               ],
             ),
             FormSection(
               header: '休憩時間',
+              required: true,
+              headerNote: _measuredSec != null ? '自動入力' : null,
               children: [
                 TextFormField(
                   initialValue: _breakDuration,

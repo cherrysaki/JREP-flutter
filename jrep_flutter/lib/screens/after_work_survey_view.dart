@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_prefs.dart';
 import '../record_model.dart';
@@ -11,7 +12,11 @@ import 'widgets.dart';
 class AfterWorkSurveyView extends StatefulWidget {
   final AfterWorkSurveyViewModel vm;
   final SessionContext session;
-  const AfterWorkSurveyView({super.key, required this.vm, required this.session});
+  const AfterWorkSurveyView({
+    super.key,
+    required this.vm,
+    required this.session,
+  });
 
   @override
   State<AfterWorkSurveyView> createState() => _AfterWorkSurveyViewState();
@@ -21,6 +26,7 @@ class _AfterWorkSurveyViewState extends State<AfterWorkSurveyView> {
   int? _concentration;
   int? _fatigue;
   int? _comfort;
+  String _charCount = '';
   bool _isSending = false;
 
   Future<void> _submit() async {
@@ -37,6 +43,7 @@ class _AfterWorkSurveyViewState extends State<AfterWorkSurveyView> {
       widget.vm.concentration = _concentration;
       widget.vm.fatigue = _fatigue;
       widget.vm.comfort = _comfort;
+      widget.vm.charCount = int.tryParse(_charCount.trim());
 
       await widget.vm.submit();
 
@@ -89,29 +96,44 @@ class _AfterWorkSurveyViewState extends State<AfterWorkSurveyView> {
         body: ListView(
           children: [
             FormSection(
-              header: '集中度 (5 段階評価)',
+              header: '作業中の状態',
               children: [
-                SegmentedRating(
+                RatingRow(
+                  title: '集中度',
+                  required: true,
                   value: _concentration,
                   onChanged: (v) => setState(() => _concentration = v),
+                  description: '1=全く集中できなかった　5=とても集中できた',
                 ),
-              ],
-            ),
-            FormSection(
-              header: '疲労感 (5 段階評価)',
-              children: [
-                SegmentedRating(
+                RatingRow(
+                  title: '疲労感',
+                  required: true,
                   value: _fatigue,
                   onChanged: (v) => setState(() => _fatigue = v),
+                  description: '1=とても疲れている　5=全く疲れていない',
+                ),
+                RatingRow(
+                  title: '快適度',
+                  required: true,
+                  value: _comfort,
+                  onChanged: (v) => setState(() => _comfort = v),
+                  description: '1=とても不快だった　5=とても快適だった',
                 ),
               ],
             ),
             FormSection(
-              header: '快適度 (5 段階評価)',
+              header: '進んだ文字数（任意）',
               children: [
-                SegmentedRating(
-                  value: _comfort,
-                  onChanged: (v) => setState(() => _comfort = v),
+                TextFormField(
+                  initialValue: _charCount,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                    hintText: '例: 1200（わからなければ空欄で構いません）',
+                    suffixText: '文字',
+                    border: InputBorder.none,
+                  ),
+                  onChanged: (v) => _charCount = v,
                 ),
               ],
             ),

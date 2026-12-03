@@ -34,7 +34,8 @@ class _BreakViewState extends State<BreakView> {
     final breakStartedAt = AppPrefs.breakStartedAt;
     if (breakStartedAt > 0) {
       _appearDate = DateTime.fromMillisecondsSinceEpoch(
-          (breakStartedAt * 1000).round());
+        (breakStartedAt * 1000).round(),
+      );
     } else {
       _appearDate = DateTime.now();
       AppPrefs.breakStartedAt = _appearDate.millisecondsSinceEpoch / 1000.0;
@@ -77,6 +78,11 @@ class _BreakViewState extends State<BreakView> {
 
   void _goToAfterBreakSurvey() {
     if (!mounted) return;
+    // 休憩の終了時刻を残す（20分で自動終了したときは20分ちょうど）
+    final maxEnd = _appearDate.add(const Duration(seconds: _maxBreakSeconds));
+    final now = DateTime.now();
+    final end = now.isAfter(maxEnd) ? maxEnd : now;
+    AppPrefs.breakEndedAt = end.millisecondsSinceEpoch / 1000.0;
     AppPrefs.currentScreen = AppScreen.afterBreakSurvey.rawValue;
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -106,21 +112,17 @@ class _BreakViewState extends State<BreakView> {
     return PopScope(
       canPop: false,
       child: Scaffold(
-        appBar: AppBar(
-          title: const Text('休憩'),
-          centerTitle: true,
-          automaticallyImplyLeading: false,
-        ),
         body: GradientBackground(
           child: SafeArea(
             child: Column(
               children: [
                 const SizedBox(height: 20),
-                Text('休憩中',
-                    style: Theme.of(context)
-                        .textTheme
-                        .headlineLarge
-                        ?.copyWith(fontWeight: FontWeight.bold)),
+                Text(
+                  '休憩中',
+                  style: Theme.of(context).textTheme.headlineLarge?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
                 const SizedBox(height: 8),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -141,10 +143,13 @@ class _BreakViewState extends State<BreakView> {
                         width: double.infinity,
                         child: Column(
                           children: [
-                            Text('残り時間',
-                                style: TextStyle(
-                                    color: secondary,
-                                    fontWeight: FontWeight.bold)),
+                            Text(
+                              '残り時間',
+                              style: TextStyle(
+                                color: secondary,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                             const SizedBox(height: 8),
                             Text(
                               _formatTime(remaining),
@@ -157,8 +162,9 @@ class _BreakViewState extends State<BreakView> {
                             const SizedBox(height: 8),
                             // プログレス（経過割合）
                             Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 16),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
                               child: LinearProgressIndicator(
                                 value: (_elapsed.inSeconds / _maxBreakSeconds)
                                     .clamp(0.0, 1.0),
@@ -181,18 +187,23 @@ class _BreakViewState extends State<BreakView> {
                       style: FilledButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 14),
                       ),
-                      child: const Text('休憩を終了する',
-                          style: TextStyle(
-                              fontSize: 18, fontWeight: FontWeight.bold)),
+                      child: const Text(
+                        '休憩を終了する',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ),
                   ),
                 ),
                 const SizedBox(height: 8),
-                Text('必要に応じて早めに終了できます。',
-                    style: Theme.of(context)
-                        .textTheme
-                        .bodySmall
-                        ?.copyWith(color: secondary)),
+                Text(
+                  '必要に応じて早めに終了できます。',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: secondary),
+                ),
                 const SizedBox(height: 24),
               ],
             ),

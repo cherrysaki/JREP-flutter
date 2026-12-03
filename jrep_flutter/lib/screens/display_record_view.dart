@@ -11,6 +11,7 @@ import 'widgets.dart';
 /// 作業中画面（Swift: DisplayRecordView）
 /// 10秒のカウントダウン後に計測と経過時間の計測を始め、90分で自動的に作業後アンケートへ進む。
 /// Web ではこの画面に入るとカメラの集中モニターが自動で起動する。
+/// 瞬きの校正が終わると、作業の邪魔にならないよう上部の経過時間バーだけを表示する。
 class DisplayRecordView extends StatefulWidget {
   final SessionContext session;
   const DisplayRecordView({super.key, required this.session});
@@ -35,6 +36,9 @@ class _DisplayRecordViewState extends State<DisplayRecordView> {
   bool _hasAutoNavigated = false;
   bool _monitorActive = false;
 
+  /// true の間は経過時間バーだけを表示する（計測は裏で続ける）
+  bool _focusMode = false;
+
   @override
   void initState() {
     super.initState();
@@ -57,6 +61,9 @@ class _DisplayRecordViewState extends State<DisplayRecordView> {
       onMeasureStart: () {
         if (mounted) _startWorkTimer();
       },
+      onCalibrated: () {
+        if (mounted) _setFocusMode(true);
+      },
       onFocusStatus: (isFocused, isFinal) {
         FirestoreViewModel.saveFocusFlag(
           subjectId: subjectId,
@@ -75,8 +82,14 @@ class _DisplayRecordViewState extends State<DisplayRecordView> {
       if (_countdownLeft <= 0) {
         t.cancel();
         _startWorkTimer();
+        _setFocusMode(true);
       }
     });
+  }
+
+  void _setFocusMode(bool on) {
+    setState(() => _focusMode = on);
+    CameraMonitor.setMinimal(on);
   }
 
   // 作業時間の計測を始める（再読み込み時は保存済みの開始時刻から続ける）
@@ -157,12 +170,13 @@ class _DisplayRecordViewState extends State<DisplayRecordView> {
     return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
   }
 
-  // 上部の1行ステータス（経過時間・進捗・被験者ID）
+  // 上部の1行ステータス（計測開始前・カメラ確認中に表示）
   Widget _statusBar(BuildContext context) {
     final secondary = Theme.of(context).colorScheme.onSurfaceVariant;
     final started = _startDate != null;
-    final small =
-        Theme.of(context).textTheme.bodySmall?.copyWith(color: secondary);
+    final small = Theme.of(
+      context,
+    ).textTheme.bodySmall?.copyWith(color: secondary);
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -173,8 +187,10 @@ class _DisplayRecordViewState extends State<DisplayRecordView> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('経過時間',
-                    style: small?.copyWith(fontWeight: FontWeight.bold)),
+                Text(
+                  '経過時間',
+                  style: small?.copyWith(fontWeight: FontWeight.bold),
+                ),
                 Text(
                   started ? _formatTime(_elapsed) : '--:--',
                   style: const TextStyle(
@@ -199,7 +215,7 @@ class _DisplayRecordViewState extends State<DisplayRecordView> {
                   const SizedBox(height: 6),
                   Text(
                     started
-                        ? '集中状態を計測しています。90分経過で自動的に評価へ進みます。'
+                        ? '瞬きの校正が終わると、経過時間だけの表示に切り替わります。'
                         : 'まもなく計測を開始します。マスクを外し、顔がカメラに映るようにしてください。',
                     style: small,
                     maxLines: 2,
@@ -208,9 +224,73 @@ class _DisplayRecordViewState extends State<DisplayRecordView> {
                 ],
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 8),
+            if (started)
+              IconButton(
+                tooltip: '経過時間だけの表示に戻す',
+                icon: const Icon(Icons.visibility_off_outlined, size: 20),
+                color: secondary,
+                onPressed: () => _setFocusMode(true),
+              ),
             Text('ID: ${AppPrefs.subjectId}', style: small),
           ],
+        ),
+      ),
+    );
+  }
+
+  // 経過時間だけの表示。中央に経過時間、その下に進み具合のバー
+  Widget _focusView(BuildContext context) {
+    final secondary = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '経過時間',
+                style: TextStyle(color: secondary, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _startDate != null ? _formatTime(_elapsed) : '--:--',
+                style: const TextStyle(
+                  fontSize: 72,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(height: 16),
+              LinearProgressIndicator(
+                value: _startDate != null
+                    ? (_elapsed.inSeconds / _maxWorkSeconds).clamp(0.0, 1.0)
+                    : 0,
+                minHeight: 6,
+                borderRadius: BorderRadius.circular(3),
+              ),
+              const SizedBox(height: 32),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => _setFocusMode(false),
+                    icon: const Icon(Icons.videocam_outlined, size: 18),
+                    label: const Text('カメラを確認'),
+                    style: TextButton.styleFrom(foregroundColor: secondary),
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton(
+                    onPressed: _confirmEnd,
+                    style: TextButton.styleFrom(foregroundColor: secondary),
+                    child: const Text('終了'),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -228,11 +308,14 @@ class _DisplayRecordViewState extends State<DisplayRecordView> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('計測開始まで',
-              style: TextStyle(color: secondary, fontWeight: FontWeight.bold)),
-          Text('$_countdownLeft',
-              style:
-                  const TextStyle(fontSize: 72, fontWeight: FontWeight.bold)),
+          Text(
+            '計測開始まで',
+            style: TextStyle(color: secondary, fontWeight: FontWeight.bold),
+          ),
+          Text(
+            '$_countdownLeft',
+            style: const TextStyle(fontSize: 72, fontWeight: FontWeight.bold),
+          ),
           const SizedBox(height: 8),
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 24),
@@ -254,58 +337,80 @@ class _DisplayRecordViewState extends State<DisplayRecordView> {
     return PopScope(
       canPop: false,
       child: Scaffold(
-        appBar: AppBar(
-          title: const Text('作業'),
-          centerTitle: true,
-          automaticallyImplyLeading: false,
-          toolbarHeight: 44,
-        ),
+        appBar: _focusMode
+            ? null
+            : AppBar(
+                title: const Text('作業'),
+                centerTitle: true,
+                automaticallyImplyLeading: false,
+                toolbarHeight: 44,
+              ),
         body: GradientBackground(
           child: SafeArea(
-            child: Column(
+            child: Stack(
               children: [
-                const SizedBox(height: 6),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: _statusBar(context),
-                ),
-                const SizedBox(height: 6),
-                // カメラの集中モニター（web/monitor/monitor.js）
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: withCamera
-                        ? CameraMonitor.view()
-                        : _localCountdown(context),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                // 操作ボタン
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text('指示がある時以外は押さないでください。',
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(color: secondary)),
+                Column(
+                  children: [
+                    if (!_focusMode) ...[
+                      const SizedBox(height: 6),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: _statusBar(context),
                       ),
-                      FilledButton(
-                        onPressed: _confirmEnd,
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 28, vertical: 12),
-                        ),
-                        child: const Text('終了する',
-                            style: TextStyle(
-                                fontSize: 16, fontWeight: FontWeight.bold)),
-                      ),
+                      const SizedBox(height: 6),
                     ],
-                  ),
+                    // カメラの集中モニター（web/monitor/monitor.js）
+                    // 経過時間だけの表示中も計測を続けるため、ビューは残したまま monitor.js 側で隠す
+                    Expanded(
+                      key: const ValueKey('camera-monitor'),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: withCamera
+                            ? CameraMonitor.view()
+                            : (_focusMode
+                                  ? const SizedBox.expand()
+                                  : _localCountdown(context)),
+                      ),
+                    ),
+                    if (!_focusMode) ...[
+                      const SizedBox(height: 6),
+                      // 操作ボタン
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '指示がある時以外は押さないでください。',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: secondary),
+                              ),
+                            ),
+                            FilledButton(
+                              onPressed: _confirmEnd,
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 28,
+                                  vertical: 12,
+                                ),
+                              ),
+                              child: const Text(
+                                '終了する',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                  ],
                 ),
-                const SizedBox(height: 8),
+                // 経過時間だけの表示（画面中央に時間、その下にバー）
+                if (_focusMode) Positioned.fill(child: _focusView(context)),
               ],
             ),
           ),

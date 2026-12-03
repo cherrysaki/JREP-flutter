@@ -21,15 +21,15 @@ class _BasicInformationViewState extends State<BasicInformationView> {
 
   bool _isSending = false;
 
-  // 必須チェック（年齢・睡眠の質。聞いていない項目は対象外）
+  // 必須チェック（年齢は初回のみ。睡眠時間・睡眠の質・飲酒は毎回）
   bool get _isInputValid =>
       (!vm.needsProfile || vm.basic.ageYears != null) &&
-      (!vm.needsDaily || vm.basic.sleepQuality != null);
+      vm.basic.sleepHours != null &&
+      vm.basic.sleepQuality != null &&
+      vm.basic.alcohol != null;
 
-  String get _requiredMessage => [
-        if (vm.needsProfile) '年齢',
-        if (vm.needsDaily) '睡眠の質（1〜5）',
-      ].join('と');
+  String get _requiredMessage =>
+      [if (vm.needsProfile) '年齢', '昨夜の睡眠時間', '睡眠の質（1〜5）', '昨日の飲酒'].join('・');
 
   Future<void> _onNext() async {
     if (!_isInputValid) {
@@ -43,9 +43,9 @@ class _BasicInformationViewState extends State<BasicInformationView> {
     if (vm.needsDaily) {
       // 続きのページ（心身の状態・集中と休憩）へ。送信は最後のページで行う。
       AppPrefs.currentScreen = AppScreen.mentalSurvey.rawValue;
-      Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => MentalPreSurveyView(vm: vm)),
-      );
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => MentalPreSurveyView(vm: vm)));
       return;
     }
     final confirmed = await showConfirmDialog(
@@ -147,6 +147,7 @@ class _BasicInformationViewState extends State<BasicInformationView> {
                 children: [
                   DropdownRow<int>(
                     title: '年齢',
+                    required: true,
                     value: b.ageYears,
                     options: SurveyOptions.ages,
                     labelOf: (a) => '$a歳',
@@ -164,7 +165,8 @@ class _BasicInformationViewState extends State<BasicInformationView> {
                     value: b.handedness,
                     options: Handedness.values,
                     labelOf: (h) => h.label,
-                    onChanged: (h) => _set(() => b.handedness = h ?? b.handedness),
+                    onChanged: (h) =>
+                        _set(() => b.handedness = h ?? b.handedness),
                   ),
                   DropdownRow<String>(
                     title: '学年・身分',
@@ -232,31 +234,34 @@ class _BasicInformationViewState extends State<BasicInformationView> {
                 ],
               ),
             ],
-            if (vm.needsDaily)
-              FormSection(
-                header: '睡眠・飲酒',
-                children: [
-                  DropdownRow<double>(
-                    title: '昨夜の睡眠時間',
-                    value: b.sleepHours,
-                    options: SurveyOptions.sleepHours,
-                    labelOf: SurveyOptions.sleepLabel,
-                    onChanged: (h) => _set(() => b.sleepHours = h),
-                  ),
-                  RatingRow(
-                    title: '睡眠の質',
-                    value: b.sleepQuality,
-                    onChanged: (v) => _set(() => b.sleepQuality = v),
-                    description: '1=非常に悪い〜5=非常に良い',
-                  ),
-                  SingleChoiceChips(
-                    title: '昨日の飲酒',
-                    options: SurveyOptions.alcohol,
-                    value: b.alcohol,
-                    onChanged: (v) => _set(() => b.alcohol = v),
-                  ),
-                ],
-              ),
+            // 睡眠・飲酒は前日の状態なので、同じ日の2回目以降も毎回聞く
+            FormSection(
+              header: '睡眠・飲酒',
+              children: [
+                DropdownRow<double>(
+                  title: '昨夜の睡眠時間',
+                  required: true,
+                  value: b.sleepHours,
+                  options: SurveyOptions.sleepHours,
+                  labelOf: SurveyOptions.sleepLabel,
+                  onChanged: (h) => _set(() => b.sleepHours = h),
+                ),
+                RatingRow(
+                  title: '睡眠の質',
+                  required: true,
+                  value: b.sleepQuality,
+                  onChanged: (v) => _set(() => b.sleepQuality = v),
+                  description: '1=非常に悪い〜5=非常に良い',
+                ),
+                SingleChoiceChips(
+                  title: '昨日の飲酒',
+                  required: true,
+                  options: SurveyOptions.alcohol,
+                  value: b.alcohol,
+                  onChanged: (v) => _set(() => b.alcohol = v),
+                ),
+              ],
+            ),
             FormSection(
               header: '今日の食事',
               children: [
@@ -264,7 +269,9 @@ class _BasicInformationViewState extends State<BasicInformationView> {
                 SingleChoiceChips(
                   title: '間食',
                   options: const ['なし', 'あり'],
-                  value: b.hadSnack == null ? null : (b.hadSnack! ? 'あり' : 'なし'),
+                  value: b.hadSnack == null
+                      ? null
+                      : (b.hadSnack! ? 'あり' : 'なし'),
                   onChanged: (v) => _set(() => b.hadSnack = v == 'あり'),
                 ),
               ],

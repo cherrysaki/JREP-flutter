@@ -18,7 +18,8 @@ class _MentalPreSurveyViewState extends State<MentalPreSurveyView> {
   QuestionnaireViewModel get vm => widget.vm;
 
   static const _conditionDesc = '1=非常に悪い　5=非常に良い';
-  static const _degreeDesc = '1=全く感じない　5=非常に感じる';
+  // どの項目も「5=良い状態」にそろえる（感じる項目は感じないほど5）
+  static const _degreeDesc = '1=非常に感じる　5=全く感じない';
 
   Future<void> _onNext() async {
     if (!vm.mental.isComplete) {
@@ -30,9 +31,9 @@ class _MentalPreSurveyViewState extends State<MentalPreSurveyView> {
       return;
     }
     AppPrefs.currentScreen = AppScreen.freeSurvey.rawValue;
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => FreeAnswerSurveyView(vm: vm)),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => FreeAnswerSurveyView(vm: vm)));
   }
 
   @override
@@ -48,10 +49,11 @@ class _MentalPreSurveyViewState extends State<MentalPreSurveyView> {
         body: ListView(
           children: [
             FormSection(
-              header: '今の心身の状態',
+              header: '今の心身の状態（どの項目も 5 が良い状態です）',
               children: [
                 RatingRow(
                   title: '現在の体調',
+                  required: true,
                   value: vm.mental.physicalCondition,
                   onChanged: (v) =>
                       setState(() => vm.mental.physicalCondition = v),
@@ -59,6 +61,7 @@ class _MentalPreSurveyViewState extends State<MentalPreSurveyView> {
                 ),
                 RatingRow(
                   title: '睡眠不足感',
+                  required: true,
                   value: vm.mental.sleepInsufficiency,
                   onChanged: (v) =>
                       setState(() => vm.mental.sleepInsufficiency = v),
@@ -66,12 +69,14 @@ class _MentalPreSurveyViewState extends State<MentalPreSurveyView> {
                 ),
                 RatingRow(
                   title: 'ストレス状態',
+                  required: true,
                   value: vm.mental.stressLevel,
                   onChanged: (v) => setState(() => vm.mental.stressLevel = v),
                   description: _degreeDesc,
                 ),
                 RatingRow(
                   title: '疲労自覚度',
+                  required: true,
                   value: vm.mental.fatigueAwareness,
                   onChanged: (v) =>
                       setState(() => vm.mental.fatigueAwareness = v),
@@ -79,6 +84,7 @@ class _MentalPreSurveyViewState extends State<MentalPreSurveyView> {
                 ),
                 RatingRow(
                   title: '眼精疲労の程度',
+                  required: true,
                   value: vm.mental.eyeStrain,
                   onChanged: (v) => setState(() => vm.mental.eyeStrain = v),
                   description: _degreeDesc,
@@ -103,10 +109,7 @@ class _MentalPreSurveyViewState extends State<MentalPreSurveyView> {
                   ? null
                   : const Text('5項目すべてを選択してください。'),
               children: [
-                FilledButton(
-                  onPressed: _onNext,
-                  child: const Text('次へ'),
-                ),
+                FilledButton(onPressed: _onNext, child: const Text('次へ')),
               ],
             ),
             const SizedBox(height: 24),

@@ -12,3 +12,6 @@ typedef FocusStatusCallback = void Function(bool isFocused, bool isFinal);
 
 /// カウントダウンが終わって計測を開始したときに呼ばれる。
 typedef MeasureStartCallback = void Function();
+
+/// 瞬きの校正が終わったときに1回呼ばれる。
+typedef CalibratedCallback = void Function();

@@ -9,9 +9,11 @@ class CameraMonitor {
     required String subjectId,
     int countdownSec = 0,
     MeasureStartCallback? onMeasureStart,
+    CalibratedCallback? onCalibrated,
     required FocusStatusCallback onFocusStatus,
-  }) async =>
-      false;
+  }) async => false;
+
+  static void setMinimal(bool on) {}
 
   static Future<void> stop() async {}
 

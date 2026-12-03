@@ -21,9 +21,9 @@ enum AppScreen {
   final String rawValue;
 
   static AppScreen fromRaw(String raw) => AppScreen.values.firstWhere(
-        (s) => s.rawValue == raw,
-        orElse: () => AppScreen.home,
-      );
+    (s) => s.rawValue == raw,
+    orElse: () => AppScreen.home,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -72,16 +72,13 @@ class FirestoreViewModel {
   }) async {
     final iso = timestamp.toUtc().toIso8601String();
     final docId = '${subjectId.replaceAll('/', '_')}_FocusStatus_$iso';
-    await FirebaseFirestore.instance.collection('focusFlag').doc(docId).set(
-      {
-        'subjectId': subjectId,
-        'source': 'FocusStatus',
-        'isFocused': isFocused,
-        'timestamp': Timestamp.fromDate(timestamp),
-        'updatedAt': FieldValue.serverTimestamp(),
-      },
-      SetOptions(merge: true),
-    );
+    await FirebaseFirestore.instance.collection('focusFlag').doc(docId).set({
+      'subjectId': subjectId,
+      'source': 'FocusStatus',
+      'isFocused': isFocused,
+      'timestamp': Timestamp.fromDate(timestamp),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
   }
 }
 
@@ -166,8 +163,15 @@ class SessionContext {
 class SurveyOptions {
   static final ages = [for (var a = 15; a <= 80; a++) a];
   static const grades = [
-    '学部1年', '学部2年', '学部3年', '学部4年',
-    '修士1年', '修士2年', '博士課程', '教職員', 'その他',
+    '学部1年',
+    '学部2年',
+    '学部3年',
+    '学部4年',
+    '修士1年',
+    '修士2年',
+    '博士課程',
+    '教職員',
+    'その他',
   ];
   static const exerciseDays = [0, 1, 2, 3, 4, 5, 6, 7];
   static const exerciseMinutes = ['30分未満', '30分〜1時間', '1〜2時間', '2時間以上'];
@@ -180,30 +184,65 @@ class SurveyOptions {
   static const caffeineCups = [0, 1, 2, 3, 4];
   static const caffeineTypes = ['コーヒー', '緑茶・紅茶', 'エナジードリンク', 'コーラなど', 'その他'];
   static const discomfort = [
-    'なし', '頭痛', '肩こり・首こり', '腰痛', '目の疲れ・かすみ', '胃腸の不調', 'だるさ', 'その他',
+    'なし',
+    '頭痛',
+    '肩こり・首こり',
+    '腰痛',
+    '目の疲れ・かすみ',
+    '胃腸の不調',
+    'だるさ',
+    'その他',
   ];
   static const distraction = [
-    '周囲の話し声・騒音', 'スマホの通知', 'SNS・動画が気になる', '眠気・睡眠不足',
-    '空腹・満腹', '暑さ・寒さ', '疲れ', '悩み・考えごと', '特になし', 'その他',
+    '周囲の話し声・騒音',
+    'スマホの通知',
+    'SNS・動画が気になる',
+    '眠気・睡眠不足',
+    '空腹・満腹',
+    '暑さ・寒さ',
+    '疲れ',
+    '悩み・考えごと',
+    '特になし',
+    'その他',
   ];
   static const breakStyle = [
-    '短い休憩をこまめに', '長めの休憩をまとめて', '散歩・軽い運動', 'ストレッチ',
-    '目を閉じる・仮眠', '飲み物・おやつ', 'スマホを見る', '人と話す', 'その他',
+    '短い休憩をこまめに',
+    '長めの休憩をまとめて',
+    '散歩・軽い運動',
+    'ストレッチ',
+    '目を閉じる・仮眠',
+    '飲み物・おやつ',
+    'スマホを見る',
+    '人と話す',
+    'その他',
   ];
 
-  static String sleepLabel(double h) =>
-      h <= 2 ? '2時間以下' : h >= 12 ? '12時間以上' : '${_num(h)}時間';
-  static String cupsLabel(int c) => c == 0 ? '飲んでいない' : c >= 4 ? '4杯以上' : '$c杯';
+  static String sleepLabel(double h) => h <= 2
+      ? '2時間以下'
+      : h >= 12
+      ? '12時間以上'
+      : '${_num(h)}時間';
+  static String cupsLabel(int c) => c == 0
+      ? '飲んでいない'
+      : c >= 4
+      ? '4杯以上'
+      : '$c杯';
   static String _num(double v) =>
       v == v.roundToDouble() ? v.toInt().toString() : v.toString();
 }
 
 /// 複数選択の回答を「頭痛、その他（○○）」の形にする
-String joinChoices(Iterable<String> options, Set<String> selected, String otherText) {
+String joinChoices(
+  Iterable<String> options,
+  Set<String> selected,
+  String otherText,
+) {
   return [
     for (final o in options)
       if (selected.contains(o))
-        (o == 'その他' && otherText.trim().isNotEmpty) ? 'その他（${otherText.trim()}）' : o,
+        (o == 'その他' && otherText.trim().isNotEmpty)
+            ? 'その他（${otherText.trim()}）'
+            : o,
   ].join('、');
 }
 
@@ -248,10 +287,10 @@ class BasicInformation {
   static String _yesNo(bool? v, String detail) => v == null
       ? ''
       : !v
-          ? 'なし'
-          : detail.trim().isEmpty
-              ? 'あり'
-              : 'あり（${detail.trim()}）';
+      ? 'なし'
+      : detail.trim().isEmpty
+      ? 'あり'
+      : 'あり（${detail.trim()}）';
   String get currentDiseases => _yesNo(hasDisease, diseaseDetail);
   String get medications => _yesNo(takesMedication, medicationDetail);
 
@@ -273,9 +312,11 @@ class BasicInformation {
     final parts = <String>[];
     meals.forEach((name, m) {
       if (m.status == null) return;
-      parts.add(m.status == '食べた'
-          ? (m.hour == null ? '$name 食べた' : '$name ${m.hour}時頃')
-          : '$name ${m.status}');
+      parts.add(
+        m.status == '食べた'
+            ? (m.hour == null ? '$name 食べた' : '$name ${m.hour}時頃')
+            : '$name ${m.status}',
+      );
     });
     if (hadSnack != null) parts.add('間食 ${hadSnack! ? 'あり' : 'なし'}');
     return parts.join(' / ');
@@ -307,12 +348,12 @@ class MentalStateSurvey {
       joinChoices(SurveyOptions.discomfort, discomfort, discomfortOther);
 
   bool get isComplete => [
-        physicalCondition,
-        sleepInsufficiency,
-        stressLevel,
-        fatigueAwareness,
-        eyeStrain,
-      ].every((v) => v != null);
+    physicalCondition,
+    sleepInsufficiency,
+    stressLevel,
+    fatigueAwareness,
+    eyeStrain,
+  ].every((v) => v != null);
 }
 
 class FreeAnswerSurvey {
@@ -387,7 +428,7 @@ class QuestionnaireViewModel {
   /// 初回のみの項目（基本情報・健康状態・生活習慣）を聞くか
   final bool needsProfile;
 
-  /// 1日1回の項目（睡眠・飲酒・心身の状態・自由記述）を聞くか
+  /// 1日1回の項目（心身の状態・自由記述）を聞くか。睡眠・飲酒は毎回聞く
   final bool needsDaily;
 
   final BasicInformation basic = BasicInformation();
@@ -417,11 +458,9 @@ class QuestionnaireViewModel {
         'exerciseHabit': basic.exerciseHabit,
         'focusChronotype': basic.focusChronotype,
       },
-      if (d) ...{
-        'sleepDurationYesterdayHours': basic.sleepDurationYesterdayHours,
-        'sleepQuality': basic.sleepQuality,
-        'alcoholYesterday': basic.alcoholYesterday,
-      },
+      'sleepDurationYesterdayHours': basic.sleepDurationYesterdayHours,
+      'sleepQuality': basic.sleepQuality,
+      'alcoholYesterday': basic.alcoholYesterday,
       'mealsAndTimes': basic.mealsAndTimes,
       'caffeineIntake': basic.caffeineIntake,
     };
@@ -483,6 +522,9 @@ class AfterWorkSurveyViewModel {
   int? concentration;
   int? fatigue;
   int? comfort;
+
+  /// 作業で進んだ文字数（任意。未入力は null）
+  int? charCount;
   int count;
 
   AfterWorkSurveyViewModel({this.count = 1, required this.session});
@@ -495,6 +537,7 @@ class AfterWorkSurveyViewModel {
       'concentration': concentration,
       'fatigue': fatigue,
       'comfort': comfort,
+      'charCount': charCount,
       'createdAt': FieldValue.serverTimestamp(),
     });
     await postToGas({
@@ -506,6 +549,7 @@ class AfterWorkSurveyViewModel {
       'concentration': concentration,
       'fatigue': fatigue,
       'comfort': comfort,
+      'charCount': charCount ?? '',
     });
   }
 }

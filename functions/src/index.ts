@@ -157,6 +157,7 @@ export const exportAfterWorkSurvey =
         concentration: d.concentration,
         fatigue: d.fatigue,
         comfort: d.comfort,
+        charCount: d.charCount ?? "",
         createdAt: d.createdAt?.toDate().toISOString(),
       });
     }
